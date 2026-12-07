@@ -2,7 +2,7 @@ package com.nosfabrica.graphstreamer
 
 import com.nosfabrica.graphstreamer.relay.AbsenceGuard
 import com.nosfabrica.graphstreamer.relay.Audit
-import com.nosfabrica.graphstreamer.store.Neo4jRedisGraph
+import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,6 +40,6 @@ class AuditTest {
 
     @Test
     fun reportBookkeepingRoundTrips() {
-        assertEquals(mapOf("abc" to 100L, "def" to 200L), Neo4jRedisGraph.parseReports(listOf("100:abc", "200:def", "garbage", ":x")))
+        assertEquals(mapOf("abc" to 100L, "def" to 200L), Neo4jGraph.parseReports(listOf("100:abc", "200:def", "garbage", ":x")))
     }
 }

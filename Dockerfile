@@ -19,5 +19,5 @@ WORKDIR /app
 
 COPY --from=builder /app/build/install/graph-streamer ./
 
-# Long-running and stateless: one replica (one writer to the graph). Its state is in Neo4j and Redis.
+# Long-running and stateless: one replica (one writer to the graph). Its state is in Neo4j.
 ENTRYPOINT ["/app/bin/graph-streamer"]

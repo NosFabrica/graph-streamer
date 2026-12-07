@@ -7,7 +7,6 @@ import com.nosfabrica.graphstreamer.store.AuthorChange
 import com.nosfabrica.graphstreamer.store.AuthorSource
 import com.nosfabrica.graphstreamer.store.GraphStore
 import com.nosfabrica.graphstreamer.store.IncompleteRead
-import com.nosfabrica.graphstreamer.store.RedisRepair
 import com.nosfabrica.graphstreamer.store.StreamerState
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
@@ -40,17 +39,9 @@ class FakeState : StreamerState {
     override fun markAdopted(name: String) {
         adopted += name
     }
-
-    val redis = mutableMapOf<String, String>()
-
-    override fun lastRedisReconcileAt() = redis["reconciled_at"]?.toLong()
-
-    override fun putRedisReport(report: Map<String, String>) {
-        redis.putAll(report)
-    }
 }
 
-/** The graph in memory, written the way Neo4jRedisGraph writes it: edge diffs, then the target's bookkeeping. */
+/** The graph in memory, written the way Neo4jGraph writes it: edge diffs, then the target's bookkeeping. */
 class FakeGraph : GraphStore {
     val authors = HashMap<String, AuthorState>()
     val writes = ArrayList<AuthorChange>()
@@ -109,10 +100,6 @@ class FakeGraph : GraphStore {
         val kind = ListKind.entries.firstOrNull { it.edge == edge }
         return authors.filterValues { s -> s.edges(edge).isNotEmpty() && (if (kind != null) s.heads[kind] == null else s.reports.isEmpty()) }.keys.take(limit)
     }
-
-    override fun repairPendingRedis() = 0
-
-    override fun reconcileRedis(underLock: (() -> Unit) -> Unit) = RedisRepair(0, 0, 0)
 }
 
 /** The relay: what it serves for an author is whatever this holds (deletions already applied). */

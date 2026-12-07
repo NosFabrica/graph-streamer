@@ -1,6 +1,6 @@
 package com.nosfabrica.graphstreamer
 
-/** Everything the service reads from the environment. Graph and Redis names match the GrapeRank worker's. */
+/** Everything the service reads from the environment. Graph names match the GrapeRank worker's. */
 data class Config(
     val neo4jUrl: String,
     val neo4jUsername: String,
@@ -10,8 +10,7 @@ data class Config(
     /** Our search relay: it mirrors these kinds from every certified relay and verifies what it stores. */
     val searchRelayUrl: String = "wss://search.brainstorm.world",
     /**
-     * True: project and log the diffs against the graph, write nothing to Neo4j or the graph's
-     * Redis sets. The default, so a fresh deploy beside the server's consumer can't fight it.
+     * True: project and log the diffs against the graph, write nothing to Neo4j. The default, so a fresh deploy beside the server's consumer can't fight it.
      */
     val dryRun: Boolean = true,
     /** A negentropy audit of every graph kind against the relay this often; 0 turns it off. */
@@ -21,11 +20,6 @@ data class Config(
      * not [auditEveryHours]: it resumes as a delta, and a first rebuild shouldn't sit half done for a day.
      */
     val auditRetryMinutes: Long = 30,
-    /**
-     * How often every Redis set is compared with Neo4j and repaired; 0 = only when Redis comes up
-     * without the marker this leaves (empty, or flushed).
-     */
-    val redisAuditEveryHours: Long = 24,
     /**
      * When set, audits compare only events created at or after this (epoch seconds), on both
      * sides. For a rehearsal or a partial rebuild; older events are neither downloaded nor checked.
@@ -47,8 +41,7 @@ data class Config(
     /** Authors recomputed from the relay per batch. */
     val projectBatch: Int = 200,
     /**
-     * Where every node this service creates gets its User id (brainstorm_server's `nostr_user`),
-     * which is also its name in the Redis sets.
+     * Where every node this service creates gets its User id (brainstorm_server's `nostr_user`).
      * Required to write; never read in a dry run.
      */
     val scorecardDb: ScorecardDb? = null,
@@ -81,7 +74,6 @@ data class Config(
                 dryRun = dryRun,
                 auditEveryHours = optional("AUDIT_EVERY_HOURS")?.toLong() ?: defaults.auditEveryHours,
                 auditRetryMinutes = optional("AUDIT_RETRY_MINUTES")?.toLong() ?: defaults.auditRetryMinutes,
-                redisAuditEveryHours = optional("REDIS_AUDIT_EVERY_HOURS")?.toLong() ?: defaults.redisAuditEveryHours,
                 auditSince = optional("AUDIT_SINCE")?.toLong(),
                 auditWindow = optional("AUDIT_WINDOW")?.toInt() ?: defaults.auditWindow,
                 auditMaxDeletes = optional("AUDIT_MAX_DELETES")?.toInt() ?: defaults.auditMaxDeletes,

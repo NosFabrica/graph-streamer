@@ -2,12 +2,11 @@ package com.nosfabrica.graphstreamer
 
 import com.nosfabrica.graphstreamer.projection.ListKind
 import com.nosfabrica.graphstreamer.relay.GraphListIndex
-import com.nosfabrica.graphstreamer.store.Neo4jRedisGraph
+import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.vitorpamplona.quartz.nip01Core.relay.filters.Filter
 import kotlinx.coroutines.runBlocking
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
-import redis.clients.jedis.JedisPool
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -91,7 +90,7 @@ class AuditLocalSideBenchmark {
         val targets = (System.getenv("LOCAL_SIDE_TARGETS") ?: "50000").split(',').map { it.trim().toInt() }
         val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
         // Never connected: the local side reads Neo4j only.
-        val graph = Neo4jRedisGraph(driver, JedisPool("127.0.0.1", 1))
+        val graph = Neo4jGraph(driver)
         graph.use {
             val index = GraphListIndex(graph, ListKind.FOLLOWS)
             val now = System.currentTimeMillis() / 1000

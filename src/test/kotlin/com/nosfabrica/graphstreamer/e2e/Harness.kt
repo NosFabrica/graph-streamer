@@ -32,7 +32,6 @@ object E2E {
     val neo4jPassword = System.getenv("GS_E2E_NEO4J_PASSWORD") ?: "testpassword123"
     val neo4jContainer = System.getenv("GS_E2E_NEO4J_CONTAINER") ?: "neo4j-e2e"
     val redisPort = (System.getenv("GS_E2E_REDIS_PORT") ?: "6380").toInt()
-    val redisContainer = System.getenv("GS_E2E_REDIS_CONTAINER") ?: "redis-e2e"
 
     /** The Scorecard database: a scratch Postgres the suite creates `nostr_user` in and empties. */
     val pgHost = System.getenv("GS_E2E_PG_HOST") ?: "127.0.0.1"
@@ -271,8 +270,8 @@ fun Stores.awaitAudit(
 }
 
 /**
- * tools/verify against [relay], Neo4j and Redis: every author either side holds, every kind, every
- * Redis set. [grace]: events newer than now - grace are not compared (not audited yet).
+ * tools/verify against [relay] and Neo4j: every author either side holds, every kind.
+ * [grace]: events newer than now - grace are not compared (not audited yet).
  */
 fun oracle(
     relay: LocalRelay,
@@ -289,8 +288,6 @@ fun oracle(
             E2E.neo4jUrl,
             "--neo4j-password",
             E2E.neo4jPassword,
-            "--redis-port",
-            E2E.redisPort.toString(),
             "--server-dir",
             E2E.serverDir,
             "--graph-sample",

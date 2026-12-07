@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Builds a graph the way production's was built: every event, in the order given, through
-brainstorm_server's own consumer (process_strfry_event), into Neo4j and Redis, with
-SCORES_IN_POSTGRES on: nodes carry user_id and the Redis sets are named by it. The input to a
+brainstorm_server's own consumer (process_strfry_event), into Neo4j: nodes carry user_id. The input to a
 migration rehearsal: graph-streamer then takes over this graph, and tools/verify checks the result.
 
 Run with a Python that has brainstorm_server's dependencies (pyproject.toml), from anywhere:
