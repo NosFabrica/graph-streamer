@@ -218,6 +218,7 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
         print(f"checking {len(authors)} authors ({len(graph_authors)} from the graph, {len(relay_authors)} from the relay)")
 
         compared = Counter()
+        without_id = set()
         for i in range(0, len(authors), 100):
             chunk = authors[i : i + 100]
             events = await relay.req({"authors": chunk, "kinds": [3, 10000, 10040, REPORTS], "limit": 5000})
@@ -226,9 +227,11 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
                 by_author[e["pubkey"]].append(e)
             heads, edges, ids = graph_state(driver, chunk)
 
-            def has_id(pubkey):
-                if pubkey not in ids:
-                    problem("node in an edge has no user_id", pubkey)
+            def report_missing_ids(pubkeys):
+                for pubkey in pubkeys:
+                    if pubkey not in ids and pubkey not in without_id:
+                        without_id.add(pubkey)
+                        problem("node in an edge has no user_id", pubkey)
 
             for a in chunk:
                 mine = [e for e in by_author[a] if (expiration(e) or now + 1) > now]
@@ -253,8 +256,8 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
                     have = edges[a][rel]
                     if want != have:
                         problem(f"{rel}: edges differ", f"{a} missing={len(want - have)} extra={len(have - want)}")
-                    for pubkey in (a, *have) if have else ():
-                        has_id(pubkey)
+                    if have:
+                        report_missing_ids((a, *have))
                 reports = [e for e in mine if e["kind"] == REPORTS and e["created_at"] <= horizon]
                 in_slice = set().union(*[report_targets(e) for e in reports if e["created_at"] >= args.since]) if reports else set()
                 every = set().union(*[report_targets(e) for e in reports]) if reports else set()
@@ -263,8 +266,8 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
                     compared["REPORTS"] += 1
                     if not (in_slice <= have <= every):
                         problem("REPORTS: edges differ", f"{a} missing={len(in_slice - have)} extra={len(have - every)}")
-                    for pubkey in (a, *have) if have else ():
-                        has_id(pubkey)
+                    if have:
+                        report_missing_ids((a, *have))
             print(f"  {min(i + 100, len(authors))}/{len(authors)} authors", end="\r", flush=True)
         print(f"\ncompared per kind: {dict(compared)}")
 

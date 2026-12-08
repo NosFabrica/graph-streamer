@@ -2,6 +2,8 @@ package com.nosfabrica.graphstreamer
 
 import com.nosfabrica.graphstreamer.projection.AuthorState
 import com.nosfabrica.graphstreamer.projection.Edge
+import com.nosfabrica.graphstreamer.projection.ListHead
+import com.nosfabrica.graphstreamer.projection.ListKind
 import com.nosfabrica.graphstreamer.store.AuthorChange
 import com.nosfabrica.graphstreamer.store.EdgeChange
 import com.nosfabrica.graphstreamer.store.Neo4jGraph
@@ -59,10 +61,42 @@ class Neo4jSchemaTest {
             try {
                 graph.ensureIndexes()
                 writeTwice(graph, driver, author, targets)
+                aRemovalAndABookkeepingOnlyWriteNeedNoOtherIds(driver, author, targets, ids)
             } finally {
                 // A failed assertion must not leave a doubled edge in a shared scratch database.
                 clear()
             }
+        }
+    }
+
+    /** The ids asked for are the author's and the added targets': removals and a bare list head need none. */
+    private fun aRemovalAndABookkeepingOnlyWriteNeedNoOtherIds(
+        driver: Driver,
+        author: String,
+        targets: List<String>,
+        ids: Map<String, Int>,
+    ) {
+        val asked = mutableListOf<Collection<String>>()
+        Neo4jGraph(
+            driver,
+            UserIds { wanted ->
+                asked += wanted
+                wanted.associateWith(ids::getValue)
+            },
+        ).let { strict ->
+            strict.write(listOf(AuthorChange(author, listOf(EdgeChange(author, Edge.FOLLOWS, emptySet(), setOf(targets[0]))), AuthorState(), false)))
+            strict.write(listOf(AuthorChange(author, emptyList(), AuthorState(heads = mapOf(ListKind.FOLLOWS to ListHead("e".repeat(64), 100))), true)))
+            strict.write(listOf(AuthorChange(author, listOf(EdgeChange(author, Edge.DESIGNATES, setOf(targets[1]), emptySet())), AuthorState(), false)))
+        }
+        assertEquals(listOf(setOf(author), setOf(author), setOf(author, targets[1])), asked.map { it.toSet() })
+        driver.session().use { session ->
+            val edges =
+                session
+                    .run("MATCH (:NostrUser {pubkey: \$a})-[r]->(t:NostrUser) RETURN type(r) AS rel, collect(t.pubkey) AS t", mapOf("a" to author))
+                    .list()
+                    .associate { it["rel"].asString() to it["t"].asList { v -> v.asString() }.toSet() }
+            assertEquals(mapOf("FOLLOWS" to targets.drop(1).toSet(), "DESIGNATES" to setOf(targets[1])), edges)
+            assertEquals("e".repeat(64), session.run("MATCH (u:NostrUser {pubkey: \$a}) RETURN u.follows_event AS e", mapOf("a" to author)).single()["e"].asString())
         }
     }
 
@@ -73,7 +107,7 @@ class Neo4jSchemaTest {
         targets: List<String>,
     ) {
         fun add(added: Set<String>) =
-            graph.write(listOf(AuthorChange(author, listOf(EdgeChange(author, Edge.FOLLOWS, targets.toSet(), added, emptySet())), AuthorState(), false)))
+            graph.write(listOf(AuthorChange(author, listOf(EdgeChange(author, Edge.FOLLOWS, added, emptySet())), AuthorState(), false)))
 
         add(setOf(targets[0]))
         // As a second writer would: the first target again, beside two new ones.

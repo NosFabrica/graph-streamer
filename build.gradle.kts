@@ -58,7 +58,7 @@ tasks.test {
  * (and Redis for the hold), checked by tools/verify. Needs Docker containers (see E2E.md); not part of `test`.
  */
 tasks.register<Test>("e2eTest") {
-    description = "End-to-end scenarios against a local relay and Neo4j."
+    description = "End-to-end scenarios against a local relay and Neo4j (Redis for the hold)."
     group = "verification"
     useJUnitPlatform()
     testClassesDirs = sourceSets["test"].output.classesDirs

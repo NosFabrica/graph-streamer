@@ -10,7 +10,8 @@ data class Config(
     /** Our search relay: it mirrors these kinds from every certified relay and verifies what it stores. */
     val searchRelayUrl: String = "wss://search.brainstorm.world",
     /**
-     * True: project and log the diffs against the graph, write nothing to Neo4j. The default, so a fresh deploy beside the server's consumer can't fight it.
+     * True: project and log the diffs against the graph, write nothing to Neo4j. The default,
+     * so a fresh deploy beside the server's consumer can't fight it.
      */
     val dryRun: Boolean = true,
     /** A negentropy audit of every graph kind against the relay this often; 0 turns it off. */

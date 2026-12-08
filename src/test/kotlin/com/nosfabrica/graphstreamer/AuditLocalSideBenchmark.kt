@@ -89,7 +89,6 @@ class AuditLocalSideBenchmark {
         if (!enabled) return
         val targets = (System.getenv("LOCAL_SIDE_TARGETS") ?: "50000").split(',').map { it.trim().toInt() }
         val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
-        // Never connected: the local side reads Neo4j only.
         val graph = Neo4jGraph(driver)
         graph.use {
             val index = GraphListIndex(graph, ListKind.FOLLOWS)

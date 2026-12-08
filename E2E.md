@@ -74,6 +74,7 @@ Each test's service log is in `build/e2e-logs/<test>.log`.
 | `aMassAbsenceIsKeptUntilAllowed` | 25 deleted lists over `AUDIT_MAX_DELETES=10` change nothing; with the guard off they go. |
 | `aRelayOutageMidReconcileIsRetriedNotPaged` | The relay down until the audit gives up: the kind is reported incomplete, nothing is paged, the retry `AUDIT_RETRY_MINUTES` later completes. |
 | `killedMidWriteItRecovers` | SIGKILL four times during the first audit: after a restart and a complete audit, the graph is exact. |
+| `aStoreOutageLosesNoLiveEvent` | Neo4j stopped while lists are published live: the process rides it out and every list is in the graph once Neo4j is back, with no audit. |
 | `aNeo4jRestartMidAuditIsSurvived` | Neo4j restarted during the first audit: the process stays up and the next complete audit is exact. |
 | `whileIngestIsHeldNothingIsWrittenAndNothingIsLost` | With `ingest:hold` set, two lists published live change nothing; once the key is deleted the newer one is in the graph. |
 | `everyNodeARebuildMakesHasItsId` | After a first audit every node carries the id `nostr_user` gives its pubkey, and no id is on two nodes. |

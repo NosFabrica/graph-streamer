@@ -34,7 +34,6 @@ interface StreamerState {
 data class EdgeChange(
     val author: String,
     val edge: Edge,
-    val desired: Set<String>,
     val added: Set<String>,
     val removed: Set<String>,
 )

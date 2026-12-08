@@ -316,7 +316,7 @@ class EndToEndTest {
      * Production's graph today: built by the server's consumer from the firehose, in arrival
      * order. Older list versions arriving after newer ones (it applies whatever comes last),
      * lists and reports the relay no longer holds or never had, list deletions it never applied.
-     * graph-streamer then takes over that Neo4j and Redis; afterwards the graph must be exactly
+     * graph-streamer then takes over that Neo4j; afterwards the graph must be exactly
      * the relay's, with no edge left that no audit compares.
      */
     @Test

@@ -150,7 +150,7 @@ class Projector(
                 val have = held.edges(edge)
                 val added = want - have
                 val removed = have - want
-                if (added.isEmpty() && removed.isEmpty()) null else EdgeChange(author, edge, want, added, removed)
+                if (added.isEmpty() && removed.isEmpty()) null else EdgeChange(author, edge, added, removed)
             }
         val bookkeepingChanged = held.heads != target.heads || held.reports != target.reports
         return if (edges.isEmpty() && !bookkeepingChanged) null else AuthorChange(author, edges, target, bookkeepingChanged)

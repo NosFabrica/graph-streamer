@@ -135,6 +135,7 @@ Postgres tables. That has to be settled before neofry can be retired.
 
 `DRY_RUN=false`, `AUDIT_SINCE` = 2026-01-01, against search.brainstorm.world, into an empty
 Neo4j 5 (heap 3G, page cache 4G) and Redis 7 on 4 cores / 16 GB. Production is about 10× larger.
+The service still wrote Redis sets then; it no longer does, so the Redis figure below is history.
 
 | | measured |
 |---|---|
