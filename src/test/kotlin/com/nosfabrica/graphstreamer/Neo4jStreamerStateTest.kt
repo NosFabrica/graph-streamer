@@ -57,7 +57,7 @@ class Neo4jStreamerStateTest {
                 }
             repeat(20) { round ->
                 reset()
-                // A fresh process: the live stream, the audit and the Redis loop writing at once.
+                // A fresh process: the live stream and the audit writing at once.
                 val states = List(8) { Neo4jStreamerState(driver) }
                 val start = CountDownLatch(1)
                 val threads =

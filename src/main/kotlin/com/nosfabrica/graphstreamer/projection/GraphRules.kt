@@ -11,16 +11,16 @@ import com.vitorpamplona.quartz.nip40Expiration.expiration
 enum class Edge(
     val relType: String,
 ) {
-    /** Kind 3. Reverse set `followed_by:<target>`. */
+    /** Kind 3. */
     FOLLOWS("FOLLOWS"),
 
-    /** Kind 10000, public rows only. Reverse set `muted_by:<target>`. */
+    /** Kind 10000, public rows only. */
     MUTES("MUTES"),
 
-    /** Kind 1984, user-level reports only. Reverse set `reported_by:<target>`. */
+    /** Kind 1984, user-level reports only. */
     REPORTS("REPORTS"),
 
-    /** Kind 10040, public rows only. Forward set `designates:<author>` (brainstorm_server ADR 0007). */
+    /** Kind 10040, public rows only (brainstorm_server ADR 0007). */
     DESIGNATES("DESIGNATES"),
 }
 

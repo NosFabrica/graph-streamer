@@ -86,37 +86,13 @@ A list is recorded even when it yields no edge, and so is a note report; otherwi
 would download them every time. The `*_at` and `*_event` properties get range indexes
 (`graph_streamer_<prop>`), which the audit reads lists through. Reports are few and read whole.
 
-## Redis
-
-Reverse sets get SADD/SREM as edges change; `designates:<author>` is replaced whole in one MULTI.
-Keys and members are User ids. A write takes them from `nostr_user`, in the call that numbers
-its nodes; the outbox records pubkeys and resolves them the same way when replayed; the reconcile
-reads `user_id` off the nodes. A node whose `user_id` differs from `nostr_user`'s (logged when
-met, never overwritten) is therefore named two ways and its sets are replaced at every reconcile.
-
-Written after Neo4j and kept a copy of it two ways:
-
-- **Outbox.** The transaction that writes an author's edges labels the node
-  `GraphStreamerRedisPending` and records lost targets (`redis_pending_removed`); the label goes
-  once Redis has the change. Startup replays whoever still has it.
-- **Reconcile.** Each set's size against its key's edge count in Neo4j; a differing set is
-  replaced, a set with no edge deleted, a batch at a time under the writer's lock. A key that is
-  not a User id is left alone: it is not this service's. Runs when the
-  marker `graph_streamer:redis_reconciled_at` is missing (Redis empty, flushed, or built by the
-  server's consumer) and every `REDIS_AUDIT_EVERY_HOURS`.
-
-Production runs `allkeys-lru` at `maxmemory 24gb`. At full size these sets would be evicted, and
-an evicted set reads as empty to GrapeRank. Size Redis for them or use `volatile-lru` (they carry
-no TTL) before cutover.
-
 ## Hold
 
 `Projector` asks the gate (`RedisIngestHold`) before every read-compute-write, under its lock:
-closed while `ingest:hold` exists, or while `migration:redis_sets:naming` is set to anything but
-`ids`. Closed, it polls every 5 s and nothing else happens: the live batch in hand is kept, no
+closed while `ingest:hold` exists. Closed, it polls every 5 s and nothing else happens: the live batch in hand is kept, no
 further batch is taken (the write sits inside `collect`), so the resume point stays at the last
-batch written; audits, the outbox and the reconcile wait at their next write. The hold is for
-the windows in which the server renames the sets or Neo4j is rebuilt. A write already under way
+batch written; audits wait at their next write. The hold is for
+the windows in which Neo4j is rebuilt or compared. A write already under way
 when the key is set finishes. A dry run never waits.
 
 ## State node
@@ -130,11 +106,10 @@ when the key is set finishes. A dry run never waits.
 | `audit_finished_at` | end of the last complete audit; the next is due `AUDIT_EVERY_HOURS` after it |
 | `audit_<kind>_<counter>` | per kind (`follows`, `mutes`, `designations`, `reports`): `need`, `have`, `orphans`, `ignored`, `windows`, `downloaded`, `recomputed`, `complete`, `note` |
 | `adopted_<kind>` | `true` once an orphan sweep of that kind found none |
-| `redis_reconciled_at`, `redis_keys`, `redis_replaced`, `redis_deleted`, `redis_outbox` | last Redis reconcile and outbox replay |
 
 ## Dry run
 
-`DRY_RUN=true` writes nothing to the graph (schema included) or its Redis sets and asks the
+`DRY_RUN=true` writes nothing to the graph (schema included) and asks the
 Scorecard database for no ids, but keeps the state node so restarts don't re-run the audit. It logs the changes it would make (`stats:`, every
 minute). With no bookkeeping, every dry-run audit downloads everything the relay holds: the
 measurement of how far the existing graph is from the relay. Set `AUDIT_EVERY_HOURS` high or `0`
@@ -145,13 +120,12 @@ after the first one.
 1. Deploy with `DRY_RUN=true` beside the server's consumer. Read the first audit's counts: edges
    it would add and remove per type, and `audit_<kind>_orphans` (capped at
    `AUDIT_MAX_DELETES` + 1), the authors whose edges the relay can't account for.
-2. Size or reconfigure Redis (above).
-3. In one deploy, stop the server's `strfry:events` consumer for kinds 3, 5, 1984, 10000 and 10040
+2. In one deploy, stop the server's `strfry:events` consumer for kinds 3, 5, 1984, 10000 and 10040
    and set `DRY_RUN=false`, with `AUDIT_MAX_DELETES` at least the orphan count you accepted. Never
    run two writers on the same edges. The first audit records every author's bookkeeping, writing
-   only edges that differ; the sweep rebuilds orphans; the Redis reconcile makes every set match.
+   only edges that differ; the sweep rebuilds orphans.
    Check with `tools/verify`.
-4. Retire neofry's router streams and transferer, `kind3Backfill`, `reportBackfill` and
+3. Retire neofry's router streams and transferer, `kind3Backfill`, `reportBackfill` and
    `neofryResync`.
 
 Kind 39999 (Trusted Lists taggings) is not handled: its handler writes brainstorm_server's
@@ -161,6 +135,7 @@ Postgres tables. That has to be settled before neofry can be retired.
 
 `DRY_RUN=false`, `AUDIT_SINCE` = 2026-01-01, against search.brainstorm.world, into an empty
 Neo4j 5 (heap 3G, page cache 4G) and Redis 7 on 4 cores / 16 GB. Production is about 10× larger.
+The service still wrote Redis sets then; it no longer does, so the Redis figure below is history.
 
 | | measured |
 |---|---|
@@ -182,6 +157,6 @@ Findings:
 Not measured yet:
 
 - The first audit over the whole corpus. Extrapolated: ~220–275M FOLLOWS edges, ~14 GB store,
-  ~30 GB transaction logs, ~22–27 GB Redis sets, seven to nine hours. That Redis figure is at
-  production's `maxmemory 24gb`: check `used_memory` first.
+  ~30 GB transaction logs, seven to nine hours (measured while it also wrote Redis sets, which
+  it no longer does).
 - Its load on Vespa. Run it when the content nodes have headroom.

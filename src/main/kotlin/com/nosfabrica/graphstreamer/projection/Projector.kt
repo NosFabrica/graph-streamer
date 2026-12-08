@@ -6,11 +6,9 @@ import com.nosfabrica.graphstreamer.store.AuthorSource
 import com.nosfabrica.graphstreamer.store.EdgeChange
 import com.nosfabrica.graphstreamer.store.GraphStore
 import com.nosfabrica.graphstreamer.store.IncompleteRead
-import com.nosfabrica.graphstreamer.store.RedisRepair
 import com.nosfabrica.graphstreamer.store.WriteGate
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.slf4j.LoggerFactory
@@ -128,21 +126,12 @@ class Projector(
             authors.size
         }
 
-    /** Replays the Redis writes a crash cut off (the outbox). Nothing in a dry run. */
-    suspend fun repairRedis(): Int = if (dryRun) 0 else writing { graph.repairPendingRedis() }
-
-    /**
-     * Makes every Redis set match Neo4j, a batch at a time under the lock, so writes go on between
-     * batches. Blocking: call it on an IO thread. Nothing in a dry run.
-     */
-    fun reconcileRedis(): RedisRepair? = if (dryRun) null else graph.reconcileRedis { batch -> runBlocking { writing { batch() } } }
-
     /** Under the lock, once the gate is open. A dry run writes nothing, so it never waits. */
     private suspend fun <T> writing(block: suspend () -> T): T =
         lock.withLock {
             var waited = false
             while (!dryRun && !gate.open()) {
-                if (!waited) log.warn("writes are held (ingest:hold, or the Redis sets are not named by User id); waiting")
+                if (!waited) log.warn("writes are held (ingest:hold); waiting")
                 waited = true
                 delay(gatePollMs)
             }
@@ -161,7 +150,7 @@ class Projector(
                 val have = held.edges(edge)
                 val added = want - have
                 val removed = have - want
-                if (added.isEmpty() && removed.isEmpty()) null else EdgeChange(author, edge, want, added, removed)
+                if (added.isEmpty() && removed.isEmpty()) null else EdgeChange(author, edge, added, removed)
             }
         val bookkeepingChanged = held.heads != target.heads || held.reports != target.reports
         return if (edges.isEmpty() && !bookkeepingChanged) null else AuthorChange(author, edges, target, bookkeepingChanged)

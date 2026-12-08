@@ -24,11 +24,6 @@ interface StreamerState {
 
     fun putAuditReport(report: Map<String, String>)
 
-    /** When Redis was last reconciled with Neo4j, epoch seconds. */
-    fun lastRedisReconcileAt(): Long?
-
-    fun putRedisReport(report: Map<String, String>)
-
     /** Whether a sweep of [name] (an audited kind) found no orphan: every edge of it is ours. */
     fun adopted(name: String): Boolean
 
@@ -39,7 +34,6 @@ interface StreamerState {
 data class EdgeChange(
     val author: String,
     val edge: Edge,
-    val desired: Set<String>,
     val added: Set<String>,
     val removed: Set<String>,
 )
@@ -55,12 +49,12 @@ data class AuthorChange(
     val bookkeepingChanged: Boolean,
 )
 
-/** The graph: Neo4j edges and bookkeeping, plus the Redis sets the GrapeRank worker reads. */
+/** The graph: Neo4j edges and bookkeeping. */
 interface GraphStore {
     /** What the graph holds for each of [authors]; an author it knows nothing of is absent. */
     fun read(authors: List<String>): Map<String, AuthorState>
 
-    /** Writes the changes: Neo4j in one transaction, then the Redis copies. */
+    /** Writes the changes in one Neo4j transaction. */
     fun write(changes: List<AuthorChange>)
 
     /** How many authors' [kind] list was created in `[since, until]`. */
@@ -97,23 +91,7 @@ interface GraphStore {
         edge: Edge,
         limit: Int,
     ): List<String>
-
-    /** Replays the Redis writes a crash cut off (the outbox); returns how many authors. */
-    fun repairPendingRedis(): Int
-
-    /**
-     * Makes every Redis set match Neo4j: [underLock] runs each batch's compare-and-replace under
-     * the writer's lock, so a set is never replaced with members a concurrent write just changed.
-     */
-    fun reconcileRedis(underLock: (() -> Unit) -> Unit): RedisRepair
 }
-
-/** What [GraphStore.reconcileRedis] did: keys checked, sets replaced, sets deleted (no edge left). */
-data class RedisRepair(
-    val keys: Long,
-    val replaced: Long,
-    val deleted: Long,
-)
 
 /** The relay, read by author. */
 interface AuthorSource {

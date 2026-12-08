@@ -190,24 +190,6 @@ class EndToEndTest {
     }
 
     @Test
-    fun whileTheSetsAreNamedByPubkeyNothingIsWritten() {
-        // The server's claim before its switch: the sets here are not the ones this service writes.
-        stores.redis.resource.use { it.set("migration:redis_sets:naming", "pubkeys") }
-        relay.load(Corpus().events)
-        streamer.start()
-        Thread.sleep(15_000)
-        assertTrue(streamer.alive)
-        assertEquals(0, stores.count("MATCH (u:NostrUser) RETURN count(u)"))
-        assertEquals(setOf("migration:redis_sets:naming"), stores.redis.resource.use { it.keys("*") })
-
-        val started = System.currentTimeMillis() / 1000
-        stores.redis.resource.use { it.set("migration:redis_sets:naming", "ids") }
-        val state = stores.awaitAudit(started, streamer = streamer)
-        assertEquals("true", state["audit_complete"], "$state")
-        assertOracle(relay)
-    }
-
-    @Test
     fun aRestartResumesTheLiveStream() {
         val corpus = Corpus()
         rebuild(corpus.events)
@@ -330,49 +312,11 @@ class EndToEndTest {
         assertOracle(relay)
     }
 
-    @Test
-    fun aLostRedisIsRebuilt() {
-        rebuild(Corpus().events)
-        streamer.stop()
-        docker("restart", E2E.redisContainer) // no persistence: every set is gone, as after an eviction storm
-        waitFor(60, "Redis back") { stores.redis.resource.use { it.ping() == "PONG" } }
-        val started = System.currentTimeMillis() / 1000
-        audit()
-        // The rebuild is its own loop, not part of the audit: an audit with nothing to do finishes
-        // first, and the oracle would read Redis half rebuilt.
-        waitFor(120, "the Redis rebuild") { (stores.state()["redis_reconciled_at"] as? String)?.toLong()?.let { it >= started } ?: false }
-        assertTrue((stores.state()["redis_replaced"] as String).toLong() > 0, "${stores.state()}")
-        assertOracle(relay)
-    }
-
-    @Test
-    fun aDriftedRedisIsReconciled() {
-        rebuild(Corpus().events)
-        streamer.stop()
-        stores.redis.resource.use { r ->
-            val keys = r.keys("followed_by:*").shuffled(rnd)
-            keys.take(20).forEach { r.del(it) } // evicted
-            keys.drop(20).take(20).forEach { r.sadd(it, "900000001") } // a member Neo4j lacks
-            keys.drop(40).take(20).forEach { k -> r.spop(k) } // a member lost
-            r.sadd("followed_by:900000002", "900000001") // a set with no edge at all
-            r.sadd("designates:900000002", "900000001")
-        }
-        assertNotEquals(0, oracle(relay).first, "the damage is visible")
-        stores.driver.session().use { it.run("MATCH (s:GraphStreamerState) REMOVE s.redis_reconciled_at").consume() }
-        val started = System.currentTimeMillis() / 1000
-        streamer.start()
-        waitFor(120, "a Redis reconcile") { (stores.state()["redis_reconciled_at"] as? String)?.toLong()?.let { it >= started } ?: false }
-        val state = stores.state()
-        assertTrue((state["redis_replaced"] as String).toLong() >= 59, "$state")
-        assertTrue((state["redis_deleted"] as String).toLong() >= 2, "$state")
-        assertOracle(relay)
-    }
-
     /**
      * Production's graph today: built by the server's consumer from the firehose, in arrival
      * order. Older list versions arriving after newer ones (it applies whatever comes last),
      * lists and reports the relay no longer holds or never had, list deletions it never applied.
-     * graph-streamer then takes over that Neo4j and Redis; afterwards the graph must be exactly
+     * graph-streamer then takes over that Neo4j; afterwards the graph must be exactly
      * the relay's, with no edge left that no audit compares.
      */
     @Test
@@ -422,7 +366,6 @@ class EndToEndTest {
         val second = audit()
         assertEquals("true", second["audit_complete"], "$second")
         for (kind in listOf("follows", "mutes", "designations", "reports")) assertEquals("true", second["adopted_$kind"], "$kind: $second")
-        waitFor(120, "the Redis reconcile") { (stores.state()["redis_reconciled_at"] as? String)?.toLong()?.let { it >= started } ?: false }
         assertOracle(relay)
     }
 

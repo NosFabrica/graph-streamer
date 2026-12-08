@@ -12,13 +12,11 @@ import org.neo4j.driver.Driver
  *   `audit_<kind>_<counter>` (`need`, `have`, `downloaded`, `recomputed`, `complete`, `note`): the
  *   last audit's report. `audit_finished_at` is when the last complete one ended.
  * - `adopted_<kind>`: "true" once an orphan sweep of that kind found none (see [com.nosfabrica.graphstreamer.relay.Audit]).
- * - `redis_reconciled_at`, `redis_keys`, `redis_replaced`, `redis_deleted`, `redis_outbox`: the last
- *   Redis reconcile (sets checked, replaced, deleted) and the authors the outbox last replayed.
  *
  * Written in a dry run too: it is not the graph, and without it every restart would run a full
  * dry-run audit, which downloads the relay's whole set.
  *
- * Its loops (the live stream's resume point, the audit, the Redis reconcile) write it at once, and
+ * Its loops (the live stream's resume point, the audit) write it at once, and
  * a MERGE is atomic only under a uniqueness constraint: without one, two first writes made two
  * nodes, and the schedule read the one without `audit_finished_at` and audited again. The
  * constraint is created before the first write, in a dry run too (the label is ours, not the
@@ -53,10 +51,6 @@ class Neo4jStreamerState(
     override fun liveSince(): Long? = read("live_since")?.toLongOrNull()
 
     override fun putLiveSince(since: Long) = write(mapOf("live_since" to since.toString()))
-
-    override fun lastRedisReconcileAt(): Long? = read("redis_reconciled_at")?.toLongOrNull()
-
-    override fun putRedisReport(report: Map<String, String>) = write(report.mapKeys { (key, _) -> "redis_$key" })
 
     override fun adopted(name: String): Boolean = read("adopted_$name") == "true"
 

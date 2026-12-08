@@ -17,8 +17,7 @@ uses brainstorm_server's parsers, not ours. It is not part of `./gradlew test`.
 - **Postgres 16** in Docker as the Scorecard database. The suite creates `nostr_user` there
   (the server's migration, verbatim) and empties it before each test.
 - **The oracle**: `tools/verify/verify_graph.py` over every author either side holds, plus the
-  whole-graph checks (every Redis set against its key's edges, no edge without bookkeeping).
-  It expects every set named by User id, read from the nodes' `user_id`.
+  whole-graph checks (no node with an edge lacks a `user_id`, no edge without bookkeeping).
 
 ## Running it
 
@@ -37,7 +36,7 @@ docker run -d --name pg-e2e -e POSTGRES_PASSWORD=testpassword123 -e POSTGRES_DB=
 ```
 
 ```bash
-python3 -m venv /tmp/verify-venv && /tmp/verify-venv/bin/pip install neo4j redis websockets
+python3 -m venv /tmp/verify-venv && /tmp/verify-venv/bin/pip install neo4j websockets
 ```
 
 ```bash
@@ -56,10 +55,9 @@ The migration scenario runs the server's consumer with `SCORES_IN_POSTGRES` on, 
 | `GS_E2E_NEO4J_PASSWORD` | `testpassword123` | |
 | `GS_E2E_NEO4J_CONTAINER` | `neo4j-e2e` | restarted by one scenario |
 | `GS_E2E_REDIS_PORT` | `6380` | |
-| `GS_E2E_REDIS_CONTAINER` | `redis-e2e` | restarted by one scenario |
 | `GS_E2E_PG_HOST`, `GS_E2E_PG_PORT` | `127.0.0.1`, `5441` | |
 | `GS_E2E_PG_DB`, `GS_E2E_PG_USER`, `GS_E2E_PG_PASSWORD` | `scorecard`, `postgres`, `testpassword123` | |
-| `GS_E2E_PYTHON` | `python3` | with `neo4j redis websockets` |
+| `GS_E2E_PYTHON` | `python3` | with `neo4j websockets` |
 | `GS_E2E_SERVER_PYTHON` | unset | with brainstorm_server's dependencies |
 | `BRAINSTORM_SERVER_DIR` | `../brainstorm_server` | the oracle's parsers, the server's consumer |
 
@@ -70,17 +68,15 @@ Each test's service log is in `build/e2e-logs/<test>.log`.
 | Test | What it proves |
 |---|---|
 | `aRebuildMatchesTheRelay` | Every shape of list and report (a 5,000-follow list, malformed and duplicate `p` tags, an empty list, a replaced list, an expired one, self-designation, note reports) ends as the oracle says; the first audit's windows are bounded by the relay's count, not one window. |
-| `liveEventsArriveWithoutAnAudit` | Lists, mutes, reports and designations published while running reach the graph and Redis through the live stream. |
+| `liveEventsArriveWithoutAnAudit` | Lists, mutes, reports and designations published while running reach the graph through the live stream. |
 | `aRestartResumesTheLiveStream` | A list published while the service was down arrives on restart, without an audit. |
 | `everyDeletionReachesTheGraphAtTheNextAudit` | Kind 5 by `e` with and without `k`, by `a`, a kind-62 vanish, an expiry, a deleted report: each author's edges go at the next audit. |
 | `aMassAbsenceIsKeptUntilAllowed` | 25 deleted lists over `AUDIT_MAX_DELETES=10` change nothing; with the guard off they go. |
 | `aRelayOutageMidReconcileIsRetriedNotPaged` | The relay down until the audit gives up: the kind is reported incomplete, nothing is paged, the retry `AUDIT_RETRY_MINUTES` later completes. |
-| `killedMidWriteItRecovers` | SIGKILL four times during the first audit: after a restart, Neo4j and Redis are exact (the Redis outbox). |
+| `killedMidWriteItRecovers` | SIGKILL four times during the first audit: after a restart and a complete audit, the graph is exact. |
+| `aStoreOutageLosesNoLiveEvent` | Neo4j stopped while lists are published live: the process rides it out and every list is in the graph once Neo4j is back, with no audit. |
 | `aNeo4jRestartMidAuditIsSurvived` | Neo4j restarted during the first audit: the process stays up and the next complete audit is exact. |
-| `aLostRedisIsRebuilt` | Redis restarted empty: the reconcile rebuilds every set from Neo4j. |
-| `whileIngestIsHeldNothingIsWrittenAndNothingIsLost` | With `ingest:hold` set, two lists published live change nothing; once the key is deleted the newer one is in the graph and Redis. |
-| `whileTheSetsAreNamedByPubkeyNothingIsWritten` | Started while the pubkey naming is claimed: no node, no set; the first audit runs once the claim is `ids`. |
-| `aDriftedRedisIsReconciled` | Evicted sets, extra and missing members, sets with no edge: the reconcile repairs each. |
+| `whileIngestIsHeldNothingIsWrittenAndNothingIsLost` | With `ingest:hold` set, two lists published live change nothing; once the key is deleted the newer one is in the graph. |
 | `everyNodeARebuildMakesHasItsId` | After a first audit every node carries the id `nostr_user` gives its pubkey, and no id is on two nodes. |
 | `aNewTargetGetsAnIdAndAReplayChangesNothing` | Targets new to the graph get ids through the live stream; a full audit afterwards moves no id and draws none. |
 | `aNodeAnotherWriterNumberedKeepsItsId` | A node the server numbered first keeps that id. |

@@ -9,15 +9,15 @@ found too), it reads everything the relay holds for them and compares, per kind:
   - the edges (FOLLOWS, MUTES, DESIGNATES from the newest list, ties to the lower id, expired
     events skipped; REPORTS from every p-only report),
   - the bookkeeping (the list head the graph records is the relay's newest),
-  - the Redis copies (followed_by:/muted_by:/reported_by:<target> hold the author; designates:<author>
-    is the DESIGNATES set), every user named by User id (the node's `user_id`) in key and member.
+  - that every node in an edge carries a `user_id`.
 
-Then, over the whole graph: every Redis reverse set's size against the Neo4j edge counts.
+Then, over the whole graph: no node with an edge lacks a `user_id`, and no edge is without
+bookkeeping.
 
 With --since, a kind is compared only for authors whose newest event is from then on, or whose
 graph records one: a graph built with AUDIT_SINCE holds nothing older.
 
-Exit code 0 only if nothing differs. Needs: pip install neo4j redis websockets.
+Exit code 0 only if nothing differs. Needs: pip install neo4j websockets.
 """
 
 import argparse
@@ -30,14 +30,12 @@ import sys
 import time
 from collections import Counter, defaultdict
 
-import redis
 import websockets
 from neo4j import GraphDatabase
 
-KINDS = {3: ("FOLLOWS", "follows", "followed_by:"), 10000: ("MUTES", "mutes", "muted_by:"), 10040: ("DESIGNATES", "designations", None)}
+KINDS = {3: ("FOLLOWS", "follows"), 10000: ("MUTES", "mutes"), 10040: ("DESIGNATES", "designations")}
 REPORTS = 1984
 UNRANKED = "include:spam"
-USER_ID = re.compile(r"[0-9]{1,10}")
 
 
 def load_server_parsers(server_dir):
@@ -163,14 +161,12 @@ def main():
     ap.add_argument("--neo4j", default="bolt://127.0.0.1:7687")
     ap.add_argument("--neo4j-user", default="neo4j")
     ap.add_argument("--neo4j-password", required=True)
-    ap.add_argument("--redis-host", default="127.0.0.1")
-    ap.add_argument("--redis-port", type=int, default=6379)
     ap.add_argument("--server-dir", default="../brainstorm_server")
     ap.add_argument("--since", type=int, default=0, help="the AUDIT_SINCE the graph was built with")
     ap.add_argument("--grace", type=int, default=7200, help="ignore events newer than now - grace (not audited yet)")
     ap.add_argument("--graph-sample", type=int, default=1000)
     ap.add_argument("--relay-sample", type=int, default=500, help="authors per kind; 0 = every author the relay holds (small relays only)")
-    ap.add_argument("--skip-global", action="store_true", help="skip the whole-graph Redis/Neo4j count check")
+    ap.add_argument("--skip-global", action="store_true", help="skip the whole-graph checks")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--author", action="append", default=[], help="also check this author (repeatable)")
     args = ap.parse_args()
@@ -178,7 +174,6 @@ def main():
 
     p_tags, report_targets, designated = load_server_parsers(args.server_dir)
     driver = GraphDatabase.driver(args.neo4j, auth=(args.neo4j_user, args.neo4j_password))
-    r = redis.Redis(host=args.redis_host, port=args.redis_port, decode_responses=True)
     now = int(time.time())
     horizon = now - args.grace
     problems = Counter()
@@ -189,10 +184,10 @@ def main():
         if len(examples[kind]) < 5:
             examples[kind].append(detail)
 
-    asyncio.run(check(args, p_tags, report_targets, designated, driver, r, now, horizon, problem))
+    asyncio.run(check(args, p_tags, report_targets, designated, driver, now, horizon, problem))
 
     if not args.skip_global:
-        global_counts(driver, r, problem)
+        nodes_without_ids(driver, problem)
         orphans(driver, problem)
 
     print("\nresult:", "OK, nothing differs" if not problems else "DIFFERENCES")
@@ -203,7 +198,7 @@ def main():
     sys.exit(1 if problems else 0)
 
 
-async def check(args, p_tags, report_targets, designated, driver, r, now, horizon, problem):
+async def check(args, p_tags, report_targets, designated, driver, now, horizon, problem):
     with driver.session() as s:
         graph_authors = [
             rec["p"]
@@ -223,6 +218,7 @@ async def check(args, p_tags, report_targets, designated, driver, r, now, horizo
         print(f"checking {len(authors)} authors ({len(graph_authors)} from the graph, {len(relay_authors)} from the relay)")
 
         compared = Counter()
+        without_id = set()
         for i in range(0, len(authors), 100):
             chunk = authors[i : i + 100]
             events = await relay.req({"authors": chunk, "kinds": [3, 10000, 10040, REPORTS], "limit": 5000})
@@ -230,19 +226,17 @@ async def check(args, p_tags, report_targets, designated, driver, r, now, horizo
             for e in events:
                 by_author[e["pubkey"]].append(e)
             heads, edges, ids = graph_state(driver, chunk)
-            pipe = r.pipeline()
-            redis_checks = []
 
-            def name(pubkey):
-                """A user's name in the Redis sets; without a user_id, one no set can hold."""
-                if pubkey not in ids:
-                    problem("node in an edge has no user_id", pubkey)
-                return ids.get(pubkey, "no-user-id:" + pubkey)
+            def report_missing_ids(pubkeys):
+                for pubkey in pubkeys:
+                    if pubkey not in ids and pubkey not in without_id:
+                        without_id.add(pubkey)
+                        problem("node in an edge has no user_id", pubkey)
 
             for a in chunk:
                 mine = [e for e in by_author[a] if (expiration(e) or now + 1) > now]
                 head = heads.get(a)
-                for kind, (rel, prop, prefix) in KINDS.items():
+                for kind, (rel, prop) in KINDS.items():
                     lists = [e for e in mine if e["kind"] == kind]
                     newest = min(lists, key=lambda e: (-e["created_at"], e["id"])) if lists else None
                     recorded = head[f"{prop}_event"] if head else None
@@ -262,13 +256,8 @@ async def check(args, p_tags, report_targets, designated, driver, r, now, horizo
                     have = edges[a][rel]
                     if want != have:
                         problem(f"{rel}: edges differ", f"{a} missing={len(want - have)} extra={len(have - want)}")
-                    if prefix:
-                        for t in have:
-                            pipe.sismember(prefix + name(t), name(a))
-                            redis_checks.append((f"{prefix}<target> lacks the author", f"{a} -> {t}"))
-                    elif have or a in ids:
-                        pipe.smembers("designates:" + name(a))
-                        redis_checks.append(("designates:<author> differs", (a, {name(t) for t in have})))
+                    if have:
+                        report_missing_ids((a, *have))
                 reports = [e for e in mine if e["kind"] == REPORTS and e["created_at"] <= horizon]
                 in_slice = set().union(*[report_targets(e) for e in reports if e["created_at"] >= args.since]) if reports else set()
                 every = set().union(*[report_targets(e) for e in reports]) if reports else set()
@@ -277,16 +266,8 @@ async def check(args, p_tags, report_targets, designated, driver, r, now, horizo
                     compared["REPORTS"] += 1
                     if not (in_slice <= have <= every):
                         problem("REPORTS: edges differ", f"{a} missing={len(in_slice - have)} extra={len(have - every)}")
-                    for t in have:
-                        pipe.sismember("reported_by:" + name(t), name(a))
-                        redis_checks.append(("reported_by:<target> lacks the author", f"{a} -> {t}"))
-            for (label, detail), result in zip(redis_checks, pipe.execute()):
-                if label.startswith("designates"):
-                    a, have = detail
-                    if set(result) != have:
-                        problem(label, f"{a} redis={len(result)} graph={len(have)}")
-                elif not result:
-                    problem(label, detail)
+                    if have:
+                        report_missing_ids((a, *have))
             print(f"  {min(i + 100, len(authors))}/{len(authors)} authors", end="\r", flush=True)
         print(f"\ncompared per kind: {dict(compared)}")
 
@@ -303,59 +284,17 @@ def orphans(driver, problem):
                 problem(f"orphan: {rel} edges with no bookkeeping", a)
 
 
-def global_counts(driver, r, problem):
-    """Over the whole graph, per target: its in-degree of each edge type in Neo4j against the size
-    of its Redis set (per author for designates:), and sets for nodes that have no such edge.
-    Per key, so an error on one side can't hide behind an error on the other in a total.
-    Keys are User ids; a set under any other name is reported."""
-    pairs = {"FOLLOWS": ("followed_by:", "<-"), "MUTES": ("muted_by:", "<-"), "REPORTS": ("reported_by:", "<-"), "DESIGNATES": ("designates:", "->")}
-    for rel, (prefix, direction) in pairs.items():
-        pattern = f"(u)<-[:{rel}]-()" if direction == "<-" else f"(u)-[:{rel}]->()"
-        degrees = {}
-        with driver.session() as s:
-            for rec in s.run(f"MATCH (u:NostrUser) WITH u, COUNT {{ {pattern} }} AS n WHERE n > 0 RETURN u.user_id AS k, n"):
-                if rec["k"] is None:
-                    problem(f"global: node with {rel} edges has no user_id", str(rec["n"]))
-                    continue
-                degrees[str(rec["k"])] = rec["n"]
-        keys = list(degrees)
-        sizes = {}
-        for i in range(0, len(keys), 10000):
-            pipe = r.pipeline()
-            for k in keys[i : i + 10000]:
-                pipe.scard(prefix + k)
-            sizes.update(zip(keys[i : i + 10000], pipe.execute()))
-        # The pass reads Neo4j first and Redis after, so on a graph being written a key can look
-        # wrong for one write. Re-read each suspect, both sides back to back, before calling it.
-        wrong = []
-        for k in (k for k in keys if degrees[k] != sizes[k]):
-            for attempt in range(3):
-                with driver.session() as s:
-                    n = s.run(f"MATCH (u:NostrUser {{user_id: $k}}) RETURN COUNT {{ {pattern} }} AS n", k=int(k)).single()["n"]
-                c = r.scard(prefix + k)
-                if n == c:
-                    break
-                time.sleep(2)
-            else:
-                wrong.append((k, n, c))
-        orphan_sets = 0
-        for key in r.scan_iter(match=prefix + "*", count=10000):
-            k = key[len(prefix) :]
-            if k in degrees:
-                continue
-            if not USER_ID.fullmatch(k):
-                problem(f"global: {prefix} set not named by a User id", key)
-                continue
-            # A key made after the degree pass (a target newly followed, on a graph being written)
-            # isn't in it: ask Neo4j now, then Redis again, before calling the set an orphan.
-            with driver.session() as s:
-                n = s.run(f"MATCH (u:NostrUser {{user_id: $k}}) RETURN COUNT {{ {pattern} }} AS n", k=int(k)).single()
-            if (n["n"] if n else 0) == 0 and r.scard(key) > 0:
-                orphan_sets += 1
-                problem(f"global: {prefix} set with no {rel} edge in Neo4j", key)
-        print(f"global {rel}: {len(keys):,} keys, {sum(degrees.values()):,} edges; {len(wrong):,} sets of the wrong size, {orphan_sets:,} sets with no edge")
-        for k, n, c in wrong:
-            problem(f"global: {prefix}<key> size != {rel} edges", f"{k} neo4j={n} redis={c}")
+def nodes_without_ids(driver, problem):
+    """Over the whole graph: a node with an edge of ours and no `user_id` has no Scorecards."""
+    with driver.session() as s:
+        for rel in ("FOLLOWS", "MUTES", "REPORTS", "DESIGNATES"):
+            rows = s.run(
+                f"MATCH (u:NostrUser) WHERE u.user_id IS NULL AND EXISTS {{ (u)-[:{rel}]-() }} RETURN u.pubkey AS a LIMIT 1000"
+            ).value()
+            edges = s.run(f"MATCH ()-[r:{rel}]->() RETURN count(r) AS n").single()["n"]
+            print(f"global {rel}: {edges:,} edges; {len(rows):,}{'+' if len(rows) == 1000 else ''} nodes with one and no user_id")
+            for a in rows:
+                problem(f"global: node with {rel} edges has no user_id", a)
 
 
 if __name__ == "__main__":
