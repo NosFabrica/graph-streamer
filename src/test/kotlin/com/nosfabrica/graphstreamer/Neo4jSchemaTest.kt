@@ -8,11 +8,13 @@ import com.nosfabrica.graphstreamer.store.AuthorChange
 import com.nosfabrica.graphstreamer.store.EdgeChange
 import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.nosfabrica.graphstreamer.store.UserIds
+import com.nosfabrica.graphstreamer.store.WriteConflict
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.Driver
 import org.neo4j.driver.GraphDatabase
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -64,6 +66,36 @@ class Neo4jSchemaTest {
                 aRemovalAndABookkeepingOnlyWriteNeedNoOtherIds(driver, author, targets, ids)
             } finally {
                 // A failed assertion must not leave a doubled edge in a shared scratch database.
+                clear()
+            }
+        }
+    }
+
+    @Test
+    fun aWriteFromAStaleReadWritesNothingAndAFreshOneWrites() {
+        if (url == null) return
+        val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
+        val author = "test-author-stale"
+        val target = "test-target-stale"
+        val ids = mapOf(author to 2_000_000_100, target to 2_000_000_101)
+        Neo4jGraph(driver, UserIds { wanted -> wanted.associateWith(ids::getValue) }).use { graph ->
+            fun clear() {
+                driver.session().use { it.run("MATCH (u:NostrUser) WHERE u.pubkey STARTS WITH 'test-' DETACH DELETE u").consume() }
+            }
+            clear()
+            try {
+                val older = AuthorState(heads = mapOf(ListKind.FOLLOWS to ListHead("a".repeat(64), 100)))
+                val newer = AuthorState(heads = mapOf(ListKind.FOLLOWS to ListHead("b".repeat(64), 200)))
+                // Another writer recorded the newer list after this one read none.
+                graph.write(listOf(AuthorChange(author, emptyList(), newer, true, held = AuthorState())))
+                val stale = AuthorChange(author, listOf(EdgeChange(author, Edge.FOLLOWS, setOf(target), emptySet())), older, true, held = AuthorState())
+                assertFailsWith<WriteConflict> { graph.write(listOf(stale)) }
+                assertEquals(newer.heads, graph.read(listOf(author)).getValue(author).heads)
+                assertEquals(emptySet(), graph.read(listOf(author)).getValue(author).edges(Edge.FOLLOWS))
+
+                graph.write(listOf(stale.copy(held = newer)))
+                assertEquals(setOf(target), graph.read(listOf(author)).getValue(author).edges(Edge.FOLLOWS))
+            } finally {
                 clear()
             }
         }
