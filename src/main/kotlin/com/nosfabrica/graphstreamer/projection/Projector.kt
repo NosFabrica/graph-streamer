@@ -7,6 +7,7 @@ import com.nosfabrica.graphstreamer.store.CompromisedAuthors
 import com.nosfabrica.graphstreamer.store.EdgeChange
 import com.nosfabrica.graphstreamer.store.GraphStore
 import com.nosfabrica.graphstreamer.store.IncompleteRead
+import com.nosfabrica.graphstreamer.store.StreamerState
 import com.nosfabrica.graphstreamer.store.WriteConflict
 import com.nosfabrica.graphstreamer.store.WriteGate
 import com.vitorpamplona.quartz.nip01Core.core.Event
@@ -42,6 +43,8 @@ class Projector(
     private val gatePollMs: Long = 5_000,
     /** Their events are recorded, their edges not (brainstorm_server's compromised accounts). */
     private val compromised: CompromisedAuthors = CompromisedAuthors.NONE,
+    /** Keeps the marks across restarts, so a key unmarked while down gets its edges back. */
+    private val state: StreamerState? = null,
 ) {
     private val log = LoggerFactory.getLogger(Projector::class.java)
     private val lock = Mutex()
@@ -156,15 +159,19 @@ class Projector(
     /**
      * Recomputes every author marked or unmarked since the last call: a newly marked one loses
      * their edges, an unmarked one gets their lists back from the relay. The first call
-     * recomputes every marked author, so a mark made while this service was down still cuts.
+     * recomputes every marked author and every one unmarked since the marks were last saved, so
+     * a change made while this service was down still counts. A dry run saves no marks: it cut
+     * nothing.
      */
     suspend fun followMarks(): Int {
         val marked = compromised.current()
-        val last = lastMarked
-        val changed = if (last == null) marked else (marked - last) + (last - marked)
+        val first = lastMarked == null
+        val last = lastMarked ?: state?.marked().orEmpty()
+        val changed = (marked - last) + (last - marked) + (if (first) marked else emptySet())
         var done = 0
         for (batch in changed.sorted().chunked(batchSize)) done += recompute(batch)
         lastMarked = marked
+        if (!dryRun && (first || changed.isNotEmpty())) state?.putMarked(marked)
         if (done > 0) log.info("compromised keys: recomputed {} marked or unmarked authors", done)
         return done
     }

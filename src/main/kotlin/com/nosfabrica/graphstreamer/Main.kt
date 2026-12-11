@@ -76,7 +76,7 @@ private suspend fun run(config: Config) {
         // keep its own state node (Neo4jStreamerState).
         if (!config.dryRun) graph.ensureIndexes()
 
-        val projector = Projector(graph, SearchRelayReader(client, relay), config.dryRun, config.projectBatch, gate = RedisIngestHold(redis), compromised = compromised)
+        val projector = Projector(graph, SearchRelayReader(client, relay), config.dryRun, config.projectBatch, gate = RedisIngestHold(redis), compromised = compromised, state = state)
         val live = LiveStream(client, relay, projector, state, config.liveResumePointSeconds * 1000)
         val audit = Audit(client, relay, graph, projector, config.dryRun, config.auditWindow, AbsenceGuard(config.auditMaxDeletes), since = config.auditSince, state = state)
 

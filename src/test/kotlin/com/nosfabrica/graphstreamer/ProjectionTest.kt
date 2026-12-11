@@ -30,7 +30,9 @@ class ProjectionTest {
 
     private val marked = mutableSetOf<String>()
 
-    private fun projector(dryRun: Boolean = false) = Projector(graph, relay, dryRun, batchSize = 100, clock = { now }, compromised = { marked.toSet() })
+    private val state = FakeState()
+
+    private fun projector(dryRun: Boolean = false) = Projector(graph, relay, dryRun, batchSize = 100, clock = { now }, compromised = { marked.toSet() }, state = state)
 
     private val alice = Signer()
     private val t0 = now - 1000
@@ -191,6 +193,28 @@ class ProjectionTest {
             marked += alice.pubkey
             assertEquals(1, projector().followMarks())
             assertEquals(emptySet(), graph.edges(alice.pubkey, Edge.FOLLOWS))
+        }
+
+    @Test
+    fun aKeyUnmarkedWhileDownGetsItsEdgesBackOnStart() =
+        runTest {
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            marked += alice.pubkey
+            assertEquals(1, projector().followMarks())
+            assertEquals(setOf(alice.pubkey), state.marked)
+
+            marked -= alice.pubkey // while down: a new process starts
+            assertEquals(1, projector().followMarks())
+            assertEquals(setOf(hex(1)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(emptySet(), state.marked)
+        }
+
+    @Test
+    fun aDryRunSavesNoMarks() =
+        runTest {
+            marked += alice.pubkey
+            projector(dryRun = true).followMarks()
+            assertEquals(null, state.marked)
         }
 
     @Test

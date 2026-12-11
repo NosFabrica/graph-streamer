@@ -11,6 +11,8 @@ import org.neo4j.driver.Driver
  * - `audit_started_at`, `audit_ended_at`, `audit_complete`, and per audited kind
  *   `audit_<kind>_<counter>` (`need`, `have`, `downloaded`, `recomputed`, `complete`, `note`): the
  *   last audit's report. `audit_finished_at` is when the last complete one ended.
+ * - `marked`: the compromised keys the edges were last cut for, comma-separated (written in
+ *   write mode only).
  * - `adopted_<kind>`: "true" once an orphan sweep of that kind found none (see [com.nosfabrica.graphstreamer.relay.Audit]).
  *
  * Written in a dry run too: it is not the graph, and without it every restart would run a full
@@ -55,6 +57,10 @@ class Neo4jStreamerState(
     override fun adopted(name: String): Boolean = read("adopted_$name") == "true"
 
     override fun markAdopted(name: String) = write(mapOf("adopted_$name" to "true"))
+
+    override fun marked(): Set<String>? = read("marked")?.split(',')?.filter { it.isNotEmpty() }?.toSet()
+
+    override fun putMarked(keys: Set<String>) = write(mapOf("marked" to keys.sorted().joinToString(",")))
 
     override fun putAuditReport(report: Map<String, String>) = write(report.mapKeys { (key, _) -> "audit_" + key.replace('.', '_') })
 

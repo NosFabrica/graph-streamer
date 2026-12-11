@@ -28,7 +28,7 @@ mechanism or safeguard in DESIGN.md; a new e2e scenario in E2E.md's table.
 | `relay/LiveStream.kt` | The live REQ (Quartz `subscribeEventBatches`), written a batch at a time; resume point from `caughtUpAtFlow`. |
 | `relay/Audit.kt` | NIP-77 reconcile per kind against the graph's bookkeeping; `AbsenceGuard`; `GraphListIndex`. |
 | `relay/SearchRelayReader.kt` | By-author reads for recomputes; throws `IncompleteRead` unless the relay drained. |
-| `store/` | `StreamerState` (resume point, audit report: one Neo4j node), `GraphStore` (Neo4j), `UserIds`, `WriteGate` (`ingest:hold`), `AuthorSource`, `CompromisedAuthors` (the server's domain database), implementations. |
+| `store/` | `StreamerState` (resume point, audit report, compromised marks: one Neo4j node), `GraphStore` (Neo4j), `UserIds`, `WriteGate` (`ingest:hold`), `AuthorSource`, `CompromisedAuthors` (the server's domain database), implementations. |
 | `tools/verify/` | The e2e oracle: checks the graph with brainstorm_server's parsers. |
 
 ## Rules

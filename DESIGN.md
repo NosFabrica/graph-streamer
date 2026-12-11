@@ -58,9 +58,9 @@ its ingest then ignores the key's lists and reports. Here every target state of 
 keeps the bookkeeping (so the audit compares their events as usual) and no edge. Every minute
 the projector reads the marks (cached 30 s; a failed read keeps the last set, and with none read
 yet nothing is written) and recomputes each author marked or unmarked since: a mark cuts, an
-unmark brings the lists back from the relay. The first pass after a start recomputes every
-marked author. A key unmarked while the service was down gets its lists back only with its
-next event or recompute. Incoming edges to a marked key stay, as on the server.
+unmark brings the lists back from the relay. The set the edges were cut for is saved on the
+state node (`marked`, write mode only: a dry run cut nothing), so the first pass after a start
+recomputes every marked author and every one unmarked while the service was down. Incoming edges to a marked key stay, as on the server.
 
 ## Audit
 

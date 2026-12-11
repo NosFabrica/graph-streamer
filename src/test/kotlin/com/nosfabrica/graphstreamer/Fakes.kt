@@ -40,6 +40,14 @@ class FakeState : StreamerState {
     override fun markAdopted(name: String) {
         adopted += name
     }
+
+    var marked: Set<String>? = null
+
+    override fun marked() = marked
+
+    override fun putMarked(keys: Set<String>) {
+        marked = keys
+    }
 }
 
 /** The graph in memory, written the way Neo4jGraph writes it: edge diffs, then the target's bookkeeping. */

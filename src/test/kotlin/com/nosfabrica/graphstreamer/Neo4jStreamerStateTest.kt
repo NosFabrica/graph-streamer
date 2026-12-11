@@ -35,6 +35,12 @@ class Neo4jStreamerStateTest {
             assertEquals(1_700_000_200L, state.lastAuditFinishedAt())
             assertEquals(1_700_000_060L, state.liveSince(), "a report leaves the resume point alone")
 
+            assertNull(state.marked())
+            state.putMarked(setOf("b".repeat(64), "a".repeat(64)))
+            assertEquals(setOf("a".repeat(64), "b".repeat(64)), state.marked())
+            state.putMarked(emptySet())
+            assertEquals(emptySet(), state.marked(), "none marked is not never saved")
+
             driver.session().use { session ->
                 val rows = session.run("MATCH (s:${Neo4jStreamerState.LABEL}) RETURN s.name AS name, s.audit_follows_need AS need, s.audit_follows_note AS note").list()
                 assertEquals(1, rows.size, "one node, however many writes")

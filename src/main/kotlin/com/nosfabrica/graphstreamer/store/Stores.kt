@@ -28,6 +28,11 @@ interface StreamerState {
     fun adopted(name: String): Boolean
 
     fun markAdopted(name: String)
+
+    /** The compromised keys the graph's edges were last cut for; null before the first write. */
+    fun marked(): Set<String>?
+
+    fun putMarked(keys: Set<String>)
 }
 
 /** One author's edges of one type moving from what the graph holds to what their events say. */
