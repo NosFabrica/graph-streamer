@@ -1,6 +1,7 @@
-package com.nosfabrica.graphstreamer
+package com.nosfabrica.graphstreamer.e2e
 
 import com.nosfabrica.graphstreamer.store.Neo4jStreamerState
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
 import java.util.concurrent.CountDownLatch
@@ -8,18 +9,12 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
-/**
- * The state node against a real Neo4j; skipped unless NEO4J_TEST_URL is set (with
- * NEO4J_TEST_USERNAME and NEO4J_TEST_PASSWORD). It deletes the state node it writes, so point it
- * at a scratch database.
- */
+/** The state node on the suite's scratch Neo4j (E2E.md); it deletes the state node it writes. */
 class Neo4jStreamerStateTest {
-    private val url = System.getenv("NEO4J_TEST_URL")
-
     @Test
     fun keepsTheResumePointAndTheAuditReportOnOneNode() {
-        if (url == null) return
-        GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: "")).use { driver ->
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword)).use { driver ->
             fun clear() = driver.session().use { it.run("MATCH (s:${Neo4jStreamerState.LABEL}) DETACH DELETE s").consume() }
             clear()
             val state = Neo4jStreamerState(driver)
@@ -54,8 +49,8 @@ class Neo4jStreamerStateTest {
 
     @Test
     fun concurrentFirstWritesMakeOneNode() {
-        if (url == null) return
-        GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: "")).use { driver ->
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword)).use { driver ->
             fun reset() =
                 driver.session().use {
                     it.run("MATCH (s:${Neo4jStreamerState.LABEL}) DETACH DELETE s").consume()
@@ -84,8 +79,8 @@ class Neo4jStreamerStateTest {
 
     @Test
     fun duplicatesAnEarlierVersionLeftAreFoldedIntoOne() {
-        if (url == null) return
-        GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: "")).use { driver ->
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword)).use { driver ->
             driver.session().use {
                 it.run("MATCH (s:${Neo4jStreamerState.LABEL}) DETACH DELETE s").consume()
                 it.run("DROP CONSTRAINT graph_streamer_state_name IF EXISTS").consume()

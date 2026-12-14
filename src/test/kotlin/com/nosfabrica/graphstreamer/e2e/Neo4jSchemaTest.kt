@@ -1,4 +1,4 @@
-package com.nosfabrica.graphstreamer
+package com.nosfabrica.graphstreamer.e2e
 
 import com.nosfabrica.graphstreamer.projection.AuthorState
 import com.nosfabrica.graphstreamer.projection.Edge
@@ -9,6 +9,7 @@ import com.nosfabrica.graphstreamer.store.EdgeChange
 import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.nosfabrica.graphstreamer.store.UserIds
 import com.nosfabrica.graphstreamer.store.WriteConflict
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.Driver
 import org.neo4j.driver.GraphDatabase
@@ -18,17 +19,14 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
- * The schema and edge writes on a real Neo4j; skipped unless NEO4J_TEST_URL is set (with
- * NEO4J_TEST_USERNAME and NEO4J_TEST_PASSWORD). Point it at a scratch database: the schema test
- * drops the constraint first, to prove it is the streamer that creates it.
+ * The schema and edge writes on the suite's scratch Neo4j (E2E.md). The schema test drops the
+ * constraint first, to prove it is the streamer that creates it.
  */
 class Neo4jSchemaTest {
-    private val url = System.getenv("NEO4J_TEST_URL")
-
     @Test
     fun ensureIndexesCreatesTheServersPubkeyConstraint() {
-        if (url == null) return
-        val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        val driver = GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword))
         Neo4jGraph(driver).use { graph ->
             driver.session().use { it.run("DROP CONSTRAINT nostr_user_pubkey IF EXISTS").consume() }
             graph.ensureIndexes()
@@ -50,8 +48,8 @@ class Neo4jSchemaTest {
 
     @Test
     fun writingAnEdgeTheGraphHoldsDoesNotDoubleIt() {
-        if (url == null) return
-        val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        val driver = GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword))
         val author = "test-author-edges"
         val targets = (1..3).map { "test-target-edges-$it" }
         val ids = (listOf(author) + targets).withIndex().associate { (i, pubkey) -> pubkey to 2_000_000_000 + i }
@@ -73,8 +71,8 @@ class Neo4jSchemaTest {
 
     @Test
     fun aWriteFromAStaleReadWritesNothingAndAFreshOneWrites() {
-        if (url == null) return
-        val driver = GraphDatabase.driver(url, AuthTokens.basic(System.getenv("NEO4J_TEST_USERNAME") ?: "neo4j", System.getenv("NEO4J_TEST_PASSWORD") ?: ""))
+        assumeTrue(E2E.enabled, "GS_E2E=1 runs the end-to-end suite")
+        val driver = GraphDatabase.driver(E2E.neo4jUrl, AuthTokens.basic(E2E.NEO4J_USER, E2E.neo4jPassword))
         val author = "test-author-stale"
         val target = "test-target-stale"
         val ids = mapOf(author to 2_000_000_100, target to 2_000_000_101)

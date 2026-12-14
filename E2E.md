@@ -79,6 +79,8 @@ Each test's service log is in `build/e2e-logs/<test>.log`.
 | `aNeo4jRestartMidAuditIsSurvived` | Neo4j restarted during the first audit: the process stays up and the next complete audit is exact. |
 | `aCompromisedKeyKeepsNoOutgoingEdgeUntilUnmarked` | A key marked in `compromised_pubkey` loses its edges; a list it publishes while marked is recorded with no edge; unmarked, the list's edges come back. |
 | `CompromisedAuthorsDbTest` | The domain database read against the scratch Postgres: marks are read and cached, and a failed read keeps the last set. |
+| `Neo4jSchemaTest` | The streamer creates the server's pubkey constraint and its indexes; an edge written twice is one edge; a write from a stale read throws `WriteConflict` and writes nothing. |
+| `Neo4jStreamerStateTest` | The resume point, audit report and compromised marks live on one state node; concurrent first writes make one node; duplicates an older version left are folded. |
 | `theServersIngestAndTheStreamConvergeOnTheNewestList` | brainstorm_server's ingest (`GS_E2E_SERVER_PYTHON`) applies two lists per author in random order while the live stream applies them in order: every author ends on the newest, edges and bookkeeping. |
 | `whileIngestIsHeldNothingIsWrittenAndNothingIsLost` | With `ingest:hold` set, two lists published live change nothing; once the key is deleted the newer one is in the graph. |
 | `everyNodeARebuildMakesHasItsId` | After a first audit every node carries the id `nostr_user` gives its pubkey, and no id is on two nodes. |
