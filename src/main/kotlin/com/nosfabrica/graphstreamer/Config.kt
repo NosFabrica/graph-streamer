@@ -45,9 +45,16 @@ data class Config(
      * Where every node this service creates gets its User id (brainstorm_server's `nostr_user`).
      * Required to write; never read in a dry run.
      */
-    val scorecardDb: ScorecardDb? = null,
+    val scorecardDb: PostgresDb? = null,
+    /**
+     * brainstorm_server's domain database, for the keys marked compromised (`compromised_pubkey`).
+     * Required to write; optional in a dry run.
+     */
+    val domainDb: PostgresDb? = null,
+    /** How often marked and unmarked compromised keys are followed; the marks are cached half as long. */
+    val marksEverySeconds: Long = 60,
 ) {
-    data class ScorecardDb(
+    data class PostgresDb(
         val host: String,
         val port: Int,
         val name: String,
@@ -80,17 +87,31 @@ data class Config(
                 auditMaxDeletes = optional("AUDIT_MAX_DELETES")?.toInt() ?: defaults.auditMaxDeletes,
                 liveResumePointSeconds = optional("LIVE_RESUME_POINT_SECONDS")?.toLong() ?: defaults.liveResumePointSeconds,
                 projectBatch = optional("PROJECT_BATCH")?.toInt() ?: defaults.projectBatch,
+                marksEverySeconds = optional("MARKS_EVERY_SECONDS")?.toLong() ?: defaults.marksEverySeconds,
                 // Writing without it would create nodes with no user_id, so that refuses to start.
                 scorecardDb =
                     if (dryRun) {
                         null
                     } else {
-                        ScorecardDb(
+                        PostgresDb(
                             host = required("SCORECARD_DB_HOST"),
                             port = required("SCORECARD_DB_PORT").toInt(),
                             name = required("SCORECARD_DB_NAME"),
                             user = required("SCORECARD_DB_USER"),
                             password = required("SCORECARD_DB_PASSWORD"),
+                        )
+                    },
+                // Writing without it would give a compromised key its edges back.
+                domainDb =
+                    if (dryRun && optional("DOMAIN_DB_HOST") == null) {
+                        null
+                    } else {
+                        PostgresDb(
+                            host = required("DOMAIN_DB_HOST"),
+                            port = required("DOMAIN_DB_PORT").toInt(),
+                            name = required("DOMAIN_DB_NAME"),
+                            user = required("DOMAIN_DB_USER"),
+                            password = required("DOMAIN_DB_PASSWORD"),
                         )
                     },
             )

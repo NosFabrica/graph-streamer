@@ -33,10 +33,13 @@ object E2E {
     val neo4jContainer = System.getenv("GS_E2E_NEO4J_CONTAINER") ?: "neo4j-e2e"
     val redisPort = (System.getenv("GS_E2E_REDIS_PORT") ?: "6380").toInt()
 
-    /** The Scorecard database: a scratch Postgres the suite creates `nostr_user` in and empties. */
+    /**
+     * A scratch Postgres database, never a real one: the suite creates `nostr_user` (the Scorecard
+     * database's) and `compromised_pubkey` (the domain database's) in it and empties them.
+     */
     val pgHost = System.getenv("GS_E2E_PG_HOST") ?: "127.0.0.1"
     val pgPort = System.getenv("GS_E2E_PG_PORT") ?: "5441"
-    val pgDb = System.getenv("GS_E2E_PG_DB") ?: "scorecard"
+    val pgDb = System.getenv("GS_E2E_PG_DB") ?: "graph_streamer_e2e_scratch"
     val pgUser = System.getenv("GS_E2E_PG_USER") ?: "postgres"
     val pgPassword = System.getenv("GS_E2E_PG_PASSWORD") ?: "testpassword123"
     val pgUrl = "jdbc:postgresql://$pgHost:$pgPort/$pgDb"
@@ -136,6 +139,12 @@ class Streamer(
                 "SCORECARD_DB_NAME" to E2E.pgDb,
                 "SCORECARD_DB_USER" to E2E.pgUser,
                 "SCORECARD_DB_PASSWORD" to E2E.pgPassword,
+                "DOMAIN_DB_HOST" to E2E.pgHost,
+                "DOMAIN_DB_PORT" to E2E.pgPort,
+                "DOMAIN_DB_NAME" to E2E.pgDb,
+                "DOMAIN_DB_USER" to E2E.pgUser,
+                "DOMAIN_DB_PASSWORD" to E2E.pgPassword,
+                "MARKS_EVERY_SECONDS" to "1",
                 "LIVE_RESUME_POINT_SECONDS" to "1",
                 "JAVA_OPTS" to "-Xmx512m",
             ) + extraEnv + env,
@@ -191,9 +200,15 @@ class Stores : AutoCloseable {
                 )
                 s.execute("ALTER SEQUENCE nostr_user_id_seq OWNED BY nostr_user.id")
                 s.execute("TRUNCATE nostr_user RESTART IDENTITY")
+                s.execute("CREATE TABLE IF NOT EXISTS compromised_pubkey (pubkey text PRIMARY KEY)")
+                s.execute("TRUNCATE compromised_pubkey")
             }
         }
     }
+
+    fun mark(pubkey: String) = pg { c -> c.prepareStatement("INSERT INTO compromised_pubkey VALUES (?)").use { it.setString(1, pubkey); it.execute() } }
+
+    fun unmark(pubkey: String) = pg { c -> c.prepareStatement("DELETE FROM compromised_pubkey WHERE pubkey = ?").use { it.setString(1, pubkey); it.execute() } }
 
     fun <T> pg(block: (java.sql.Connection) -> T): T = java.sql.DriverManager.getConnection(E2E.pgUrl, E2E.pgUser, E2E.pgPassword).use(block)
 
@@ -276,6 +291,7 @@ fun Stores.awaitAudit(
 fun oracle(
     relay: LocalRelay,
     grace: Long = 3_900,
+    compromised: Collection<String> = emptyList(),
 ): Pair<Int, String> {
     val p =
         ProcessBuilder(
@@ -296,6 +312,7 @@ fun oracle(
             "0",
             "--grace",
             grace.toString(),
+            *compromised.flatMap { listOf("--compromised", it) }.toTypedArray(),
         ).redirectErrorStream(true).start()
     val out = p.inputStream.bufferedReader().readText()
     p.waitFor()
@@ -305,8 +322,9 @@ fun oracle(
 fun assertOracle(
     relay: LocalRelay,
     grace: Long = 3_900,
+    compromised: Collection<String> = emptyList(),
 ) {
-    val (code, out) = oracle(relay, grace)
+    val (code, out) = oracle(relay, grace, compromised)
     println("oracle: " + out.lines().filter { it.startsWith("compared") || it.startsWith("global") || it.startsWith("checking") }.joinToString(" | "))
     assertEquals(0, code, "tools/verify found differences:\n" + out.substringAfter("compared per kind"))
 }

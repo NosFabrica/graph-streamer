@@ -5,8 +5,10 @@ import com.nosfabrica.graphstreamer.relay.AbsenceGuard
 import com.nosfabrica.graphstreamer.relay.Audit
 import com.nosfabrica.graphstreamer.relay.LiveStream
 import com.nosfabrica.graphstreamer.relay.SearchRelayReader
+import com.nosfabrica.graphstreamer.store.CompromisedAuthors
 import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.nosfabrica.graphstreamer.store.Neo4jStreamerState
+import com.nosfabrica.graphstreamer.store.PostgresCompromisedAuthors
 import com.nosfabrica.graphstreamer.store.PostgresUserIds
 import com.nosfabrica.graphstreamer.store.RedisIngestHold
 import com.nosfabrica.graphstreamer.store.StreamerState
@@ -68,12 +70,13 @@ private suspend fun run(config: Config) {
     val client = NostrClient(BasicOkHttpWebSocket.Builder { http })
 
     val userIds = config.scorecardDb?.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
+    val compromised = config.domainDb?.let { PostgresCompromisedAuthors(it.jdbcUrl, it.user, it.password, cacheMs = config.marksEverySeconds * 500) } ?: CompromisedAuthors.NONE
     Neo4jGraph(neo4j, userIds).use { graph ->
         // A dry run changes nothing in the graph, schema included; it never reads these. It does
         // keep its own state node (Neo4jStreamerState).
         if (!config.dryRun) graph.ensureIndexes()
 
-        val projector = Projector(graph, SearchRelayReader(client, relay), config.dryRun, config.projectBatch, gate = RedisIngestHold(redis))
+        val projector = Projector(graph, SearchRelayReader(client, relay), config.dryRun, config.projectBatch, gate = RedisIngestHold(redis), compromised = compromised, state = state)
         val live = LiveStream(client, relay, projector, state, config.liveResumePointSeconds * 1000)
         val audit = Audit(client, relay, graph, projector, config.dryRun, config.auditWindow, AbsenceGuard(config.auditMaxDeletes), since = config.auditSince, state = state)
 
@@ -81,6 +84,18 @@ private suspend fun run(config: Config) {
             coroutineScope {
                 launch { live.run() }
                 if (config.auditEveryHours > 0) launch { auditForever(audit, state, config.auditEveryHours * 3600, config.auditRetryMinutes * 60) }
+                launch {
+                    while (isActive) {
+                        try {
+                            projector.followMarks()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            log.warn("compromised keys: not followed this time", e)
+                        }
+                        delay(config.marksEverySeconds * 1000)
+                    }
+                }
                 launch {
                     while (isActive) {
                         delay(STATS_EVERY_MS)

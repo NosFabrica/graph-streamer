@@ -169,6 +169,29 @@ class EndToEndTest {
     }
 
     @Test
+    fun aCompromisedKeyKeepsNoOutgoingEdgeUntilUnmarked() {
+        val corpus = Corpus()
+        rebuild(corpus.events)
+        val a = corpus.signers[12]
+        assertTrue(stores.edges(a.pubkey, "FOLLOWS").isNotEmpty())
+
+        stores.mark(a.pubkey)
+        waitFor(30, "the marked key's edges cut") { listOf("FOLLOWS", "MUTES", "REPORTS", "DESIGNATES").all { stores.edges(a.pubkey, it).isEmpty() } }
+
+        val list = a.event(3, pTags(5))
+        publish(list)
+        waitFor(30, "the marked key's list recorded") {
+            stores.count("MATCH (u:NostrUser {pubkey: '${a.pubkey}'}) WHERE u.follows_event = '${list.id}' RETURN count(u)") == 1L
+        }
+        assertEquals(emptySet(), stores.edges(a.pubkey, "FOLLOWS"))
+        assertOracle(relay, grace = 0, compromised = listOf(a.pubkey))
+
+        stores.unmark(a.pubkey)
+        waitFor(30, "the unmarked key's list back") { stores.edges(a.pubkey, "FOLLOWS") == list.tags.map { it[1] }.toSet() }
+        assertOracle(relay, grace = 0)
+    }
+
+    @Test
     fun whileIngestIsHeldNothingIsWrittenAndNothingIsLost() {
         val corpus = Corpus()
         rebuild(corpus.events)
@@ -367,6 +390,32 @@ class EndToEndTest {
         assertEquals("true", second["audit_complete"], "$second")
         for (kind in listOf("follows", "mutes", "designations", "reports")) assertEquals("true", second["adopted_$kind"], "$kind: $second")
         assertOracle(relay)
+    }
+
+    /**
+     * brainstorm_server's ingest and the live stream writing the same authors' lists at once,
+     * each in its own order: every author ends on their newest list, edges and bookkeeping.
+     */
+    @Test
+    fun theServersIngestAndTheStreamConvergeOnTheNewestList() {
+        assumeTrue(E2E.serverPython != null, "GS_E2E_SERVER_PYTHON runs the server's ingest")
+        val corpus = Corpus()
+        rebuild(corpus.events)
+        val authors = corpus.signers.drop(20).take(150)
+        val t = now - 60
+        val newer = authors.map { it.event(3, pTags(8), t) }
+        val newest = authors.map { it.event(3, pTags(8), t + 30) }
+        var failed: Throwable? = null
+        val server = Thread { runCatching { serverBuild((newer + newest).shuffled(rnd), relay, dir) }.onFailure { failed = it } }.also { it.start() }
+        publish(*(newer + newest).toTypedArray())
+        server.join()
+        failed?.let { throw it }
+        waitFor(60, "every author on their newest list") {
+            authors.indices.all { i -> stores.edges(authors[i].pubkey, "FOLLOWS") == newest[i].tags.map { it[1] }.toSet() }
+        }
+        val heads = authors.indices.count { i -> stores.count("MATCH (u:NostrUser {pubkey: '${authors[i].pubkey}'}) WHERE u.follows_event = '${newest[i].id}' RETURN count(u)") == 1L }
+        assertEquals(authors.size, heads)
+        assertOracle(relay, grace = 0)
     }
 
     /**

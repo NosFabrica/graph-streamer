@@ -8,6 +8,7 @@ import com.nosfabrica.graphstreamer.store.AuthorSource
 import com.nosfabrica.graphstreamer.store.GraphStore
 import com.nosfabrica.graphstreamer.store.IncompleteRead
 import com.nosfabrica.graphstreamer.store.StreamerState
+import com.nosfabrica.graphstreamer.store.WriteConflict
 import com.vitorpamplona.quartz.nip01Core.core.Event
 import com.vitorpamplona.quartz.nip01Core.signers.NostrSignerSync
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
@@ -39,6 +40,14 @@ class FakeState : StreamerState {
     override fun markAdopted(name: String) {
         adopted += name
     }
+
+    var marked: Set<String>? = null
+
+    override fun marked() = marked
+
+    override fun putMarked(keys: Set<String>) {
+        marked = keys
+    }
 }
 
 /** The graph in memory, written the way Neo4jGraph writes it: edge diffs, then the target's bookkeeping. */
@@ -48,7 +57,17 @@ class FakeGraph : GraphStore {
 
     override fun read(authors: List<String>) = authors.mapNotNull { a -> this.authors[a]?.let { a to it } }.toMap()
 
+    /** Runs once, just before the next write is checked: another writer landing in between. */
+    var beforeNextWrite: (() -> Unit)? = null
+
     override fun write(changes: List<AuthorChange>) {
+        beforeNextWrite?.also { beforeNextWrite = null }?.invoke()
+        val stale =
+            changes.filter { c ->
+                val now = authors[c.author] ?: AuthorState()
+                c.held != null && (now.heads != c.held.heads || now.reports != c.held.reports)
+            }
+        if (stale.isNotEmpty()) throw WriteConflict(stale.map { it.author })
         writes += changes
         for (c in changes) {
             val held = authors[c.author] ?: AuthorState()

@@ -41,6 +41,27 @@ next audit finds the same events missing.
 Every graph write is read, compute, write under one lock, so applies and recomputes never
 interleave on an author.
 
+## Another writer
+
+brainstorm_server's ingest writes the same lists by the same rule and bookkeeping, and stays on
+after cutover. A write is a diff from what was read, so the write transaction first takes each
+author's write lock (MERGE, so one being created is waited for) and compares their bookkeeping
+with the read. If another writer changed it, nothing is written and the read, compute and write
+run again (a recompute reads the relay again too), up to five times. The server's ingest locks
+the author before its own newer check. Report edges the server writes carry no report ids, so a
+change to them is not seen here; the orphan sweep rebuilds such authors.
+
+## Compromised keys
+
+brainstorm_server marks a key compromised in its domain database and cuts its outgoing edges;
+its ingest then ignores the key's lists and reports. Here every target state of a marked author
+keeps the bookkeeping (so the audit compares their events as usual) and no edge. Every minute
+the projector reads the marks (cached 30 s; a failed read keeps the last set, and with none read
+yet nothing is written) and recomputes each author marked or unmarked since: a mark cuts, an
+unmark brings the lists back from the relay. The set the edges were cut for is saved on the
+state node (`marked`, write mode only: a dry run cut nothing), so the first pass after a start
+recomputes every marked author and every one unmarked while the service was down. Incoming edges to a marked key stay, as on the server.
+
 ## Audit
 
 Every `AUDIT_EVERY_HOURS`, each kind is reconciled over NIP-77 (`{"kinds":[3]}`, …), one
@@ -120,10 +141,9 @@ after the first one.
 1. Deploy with `DRY_RUN=true` beside the server's consumer. Read the first audit's counts: edges
    it would add and remove per type, and `audit_<kind>_orphans` (capped at
    `AUDIT_MAX_DELETES` + 1), the authors whose edges the relay can't account for.
-2. In one deploy, stop the server's `strfry:events` consumer for kinds 3, 5, 1984, 10000 and 10040
-   and set `DRY_RUN=false`, with `AUDIT_MAX_DELETES` at least the orphan count you accepted. Never
-   run two writers on the same edges. The first audit records every author's bookkeeping, writing
-   only edges that differ; the sweep rebuilds orphans.
+2. Set `DRY_RUN=false`, with `AUDIT_MAX_DELETES` at least the orphan count you accepted. The
+   server's consumer stays on ([Another writer](#another-writer)). The first audit records every
+   author's bookkeeping, writing only edges that differ; the sweep rebuilds orphans.
    Check with `tools/verify`.
 3. Retire neofry's router streams and transferer, `kind3Backfill`, `reportBackfill` and
    `neofryResync`.

@@ -28,6 +28,11 @@ interface StreamerState {
     fun adopted(name: String): Boolean
 
     fun markAdopted(name: String)
+
+    /** The compromised keys the graph's edges were last cut for; null before the first write. */
+    fun marked(): Set<String>?
+
+    fun putMarked(keys: Set<String>)
 }
 
 /** One author's edges of one type moving from what the graph holds to what their events say. */
@@ -40,21 +45,28 @@ data class EdgeChange(
 
 /**
  * One author's write: the edge changes, and, when [bookkeepingChanged], the list heads and report
- * ids of [target] to record on their node.
+ * ids of [target] to record on their node. With [held], the write goes ahead only if the node's
+ * bookkeeping is still that ([WriteConflict] otherwise): the changes are a diff from it.
  */
 data class AuthorChange(
     val author: String,
     val edges: List<EdgeChange>,
     val target: AuthorState,
     val bookkeepingChanged: Boolean,
+    val held: AuthorState? = null,
 )
+
+/** Another writer changed these authors between the read and the write; nothing was written. */
+class WriteConflict(
+    val authors: List<String>,
+) : RuntimeException("${authors.size} authors changed since they were read, e.g. ${authors.take(3)}")
 
 /** The graph: Neo4j edges and bookkeeping. */
 interface GraphStore {
     /** What the graph holds for each of [authors]; an author it knows nothing of is absent. */
     fun read(authors: List<String>): Map<String, AuthorState>
 
-    /** Writes the changes in one Neo4j transaction. */
+    /** Writes the changes in one Neo4j transaction; throws [WriteConflict], writing nothing, if a [AuthorChange.held] is stale. */
     fun write(changes: List<AuthorChange>)
 
     /** How many authors' [kind] list was created in `[since, until]`. */

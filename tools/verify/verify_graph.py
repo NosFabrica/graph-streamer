@@ -169,6 +169,7 @@ def main():
     ap.add_argument("--skip-global", action="store_true", help="skip the whole-graph checks")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--author", action="append", default=[], help="also check this author (repeatable)")
+    ap.add_argument("--compromised", action="append", default=[], help="a key marked compromised: expect no outgoing edge (repeatable; also checked)")
     args = ap.parse_args()
     random.seed(args.seed)
 
@@ -214,7 +215,8 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
             got = await sample_relay_authors(relay, kind, max(args.since, 1609459200), now, args.relay_sample)
             print(f"relay sample kind {kind}: {len(got)} authors")
             relay_authors.update(got)
-        authors = list(set(graph_authors) | relay_authors | set(args.author))
+        marked = set(args.compromised)
+        authors = list(set(graph_authors) | relay_authors | set(args.author) | marked)
         print(f"checking {len(authors)} authors ({len(graph_authors)} from the graph, {len(relay_authors)} from the relay)")
 
         compared = Counter()
@@ -253,6 +255,8 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
                     if recorded != newest["id"]:
                         problem(f"{rel}: bookkeeping is not the relay's newest list", f"{a} graph={recorded} relay={newest['id']}@{newest['created_at']}")
                     want = set(p_tags(newest["tags"])) if kind != 10040 else set(designated(newest["tags"], a))
+                    if a in marked:
+                        want = set()
                     have = edges[a][rel]
                     if want != have:
                         problem(f"{rel}: edges differ", f"{a} missing={len(want - have)} extra={len(have - want)}")
@@ -261,6 +265,8 @@ async def check(args, p_tags, report_targets, designated, driver, now, horizon, 
                 reports = [e for e in mine if e["kind"] == REPORTS and e["created_at"] <= horizon]
                 in_slice = set().union(*[report_targets(e) for e in reports if e["created_at"] >= args.since]) if reports else set()
                 every = set().union(*[report_targets(e) for e in reports]) if reports else set()
+                if a in marked:
+                    in_slice, every = set(), set()
                 have = edges[a]["REPORTS"]
                 if reports or have:
                     compared["REPORTS"] += 1

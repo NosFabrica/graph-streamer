@@ -6,6 +6,7 @@ import com.nosfabrica.graphstreamer.projection.ListHead
 import com.nosfabrica.graphstreamer.projection.ListKind
 import com.vitorpamplona.quartz.nip01Core.store.IdAndTime
 import org.neo4j.driver.Driver
+import org.neo4j.driver.Record
 import org.neo4j.driver.TransactionContext
 import org.slf4j.LoggerFactory
 
@@ -43,15 +44,7 @@ class Neo4jGraph(
         driver.session().use { session ->
             session.executeRead { tx ->
                 tx.run(READ_BOOKKEEPING, mapOf("authors" to authors)).list().forEach { rec ->
-                    val lists =
-                        ListKind.entries
-                            .mapNotNull { kind ->
-                                val id = rec["${kind.prop}_event"]
-                                val at = rec["${kind.prop}_at"]
-                                if (id.isNull || at.isNull) null else kind to ListHead(id.asString(), at.asLong())
-                            }.toMap()
-                    val reports = rec["report_events"].let { if (it.isNull) emptyMap() else parseReports(it.asList { v -> v.asString() }) }
-                    heads[rec["author"].asString()] = lists to reports
+                    heads[rec["author"].asString()] = bookkeepingOf(rec)
                 }
                 tx.run(READ_EDGES, mapOf("authors" to authors)).list().forEach { rec ->
                     val edge = byType.getValue(rec["rel"].asString())
@@ -72,6 +65,7 @@ class Neo4jGraph(
         driver.session().use { session ->
             session.executeWrite { tx ->
                 mismatched.clear()
+                lockAndCheck(tx, changes, ids)
                 for ((edge, rows) in changes.flatMap { it.edges }.groupBy { it.edge }) mismatched += writeEdges(tx, edge, rows, ids)
                 val bookkeeping = changes.filter { it.bookkeepingChanged }.map { c -> bookkeepingRow(c) + ("user_id" to ids.getValue(c.author)) }
                 if (bookkeeping.isNotEmpty()) {
@@ -82,6 +76,27 @@ class Neo4jGraph(
         if (mismatched.isNotEmpty()) {
             log.error("{} nodes hold a user_id other than nostr_user's; left as they are: {}", mismatched.toSet().size, mismatched.toSet().take(5))
         }
+    }
+
+    /**
+     * Takes each checked author's write lock, held to commit, and throws [WriteConflict] if their
+     * bookkeeping is no longer what the changes were computed from. MERGE, so an author another
+     * writer is creating is waited for, not missed.
+     */
+    private fun lockAndCheck(
+        tx: TransactionContext,
+        changes: List<AuthorChange>,
+        ids: Map<String, Int>,
+    ) {
+        val checked = changes.filter { it.held != null }.sortedBy { it.author }
+        if (checked.isEmpty()) return
+        val now =
+            tx
+                .run(LOCK_BOOKKEEPING, mapOf("rows" to checked.map { mapOf("author" to it.author, "user_id" to ids.getValue(it.author)) }))
+                .list { rec -> rec["author"].asString() to bookkeepingOf(rec) }
+                .toMap()
+        val stale = checked.filter { c -> now[c.author] != c.held!!.heads to c.held.reports }.map { it.author }
+        if (stale.isNotEmpty()) throw WriteConflict(stale)
     }
 
     override fun orphanAuthors(
@@ -96,6 +111,18 @@ class Neo4jGraph(
                     .list { it["a"].asString() }
             }
         }
+    }
+
+    private fun bookkeepingOf(rec: Record): Pair<Map<ListKind, ListHead>, Map<String, Long>> {
+        val lists =
+            ListKind.entries
+                .mapNotNull { kind ->
+                    val id = rec["${kind.prop}_event"]
+                    val at = rec["${kind.prop}_at"]
+                    if (id.isNull || at.isNull) null else kind to ListHead(id.asString(), at.asLong())
+                }.toMap()
+        val reports = rec["report_events"].let { if (it.isNull) emptyMap() else parseReports(it.asList { v -> v.asString() }) }
+        return lists to reports
     }
 
     /** Every node a write may create: the authors it merges and the targets it adds. */
@@ -273,6 +300,19 @@ class Neo4jGraph(
             UNWIND ${'$'}authors AS a
             MATCH (u:NostrUser {pubkey: a})
             RETURN a AS author,
+                   u.follows_event AS follows_event, u.follows_at AS follows_at,
+                   u.mutes_event AS mutes_event, u.mutes_at AS mutes_at,
+                   u.designations_event AS designations_event, u.designations_at AS designations_at,
+                   u.report_events AS report_events
+            """.trimIndent()
+
+        private val LOCK_BOOKKEEPING =
+            """
+            UNWIND ${'$'}rows AS row
+            MERGE (u:NostrUser {pubkey: row.author})
+            FOREACH (_ IN CASE WHEN u.user_id IS NULL THEN [1] ELSE [] END | SET u.user_id = row.user_id)
+            SET u._lock = true REMOVE u._lock
+            RETURN row.author AS author,
                    u.follows_event AS follows_event, u.follows_at AS follows_at,
                    u.mutes_event AS mutes_event, u.mutes_at AS mutes_at,
                    u.designations_event AS designations_event, u.designations_at AS designations_at,

@@ -2,6 +2,7 @@ package com.nosfabrica.graphstreamer
 
 import com.nosfabrica.graphstreamer.projection.AuthorState
 import com.nosfabrica.graphstreamer.projection.Edge
+import com.nosfabrica.graphstreamer.projection.ListHead
 import com.nosfabrica.graphstreamer.projection.ListKind
 import com.nosfabrica.graphstreamer.projection.Projector
 import com.nosfabrica.graphstreamer.store.IncompleteRead
@@ -27,7 +28,11 @@ class ProjectionTest {
     private val relay = FakeRelay()
     private var now = System.currentTimeMillis() / 1000
 
-    private fun projector(dryRun: Boolean = false) = Projector(graph, relay, dryRun, batchSize = 100, clock = { now })
+    private val marked = mutableSetOf<String>()
+
+    private val state = FakeState()
+
+    private fun projector(dryRun: Boolean = false) = Projector(graph, relay, dryRun, batchSize = 100, clock = { now }, compromised = { marked.toSet() }, state = state)
 
     private val alice = Signer()
     private val t0 = now - 1000
@@ -118,6 +123,98 @@ class ProjectionTest {
             assertEquals(setOf(hex(1), hex(2)), graph.edges(alice.pubkey, Edge.FOLLOWS))
             arrive(alice.event(3, listOf(listOf("p", hex(2)), listOf("p", hex(3))), createdAt = t0 + 20))
             assertEquals(setOf(hex(2), hex(3)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+        }
+
+    @Test
+    fun aNewerListAnotherWriterLandsBetweenTheReadAndTheWriteWins() =
+        runTest {
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            val newer = alice.event(3, listOf(listOf("p", hex(3))), createdAt = t0 + 20)
+            graph.beforeNextWrite = {
+                graph.authors[alice.pubkey] =
+                    AuthorState(mapOf(Edge.FOLLOWS to setOf(hex(3))), mapOf(ListKind.FOLLOWS to ListHead(newer.id, newer.createdAt)))
+            }
+            arrive(alice.event(3, listOf(listOf("p", hex(2))), createdAt = t0 + 10))
+            assertEquals(setOf(hex(3)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(newer.id, graph.authors.getValue(alice.pubkey).heads.getValue(ListKind.FOLLOWS).id)
+        }
+
+    @Test
+    fun aRecomputeRacedByAnotherWriterReadsTheGraphAgain() =
+        runTest {
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            val newer = alice.event(3, listOf(listOf("p", hex(3))), createdAt = t0 + 20)
+            graph.beforeNextWrite = {
+                relay.events += newer
+                graph.authors[alice.pubkey] =
+                    AuthorState(mapOf(Edge.FOLLOWS to setOf(hex(3))), mapOf(ListKind.FOLLOWS to ListHead(newer.id, newer.createdAt)))
+            }
+            relay.events.clear()
+            auditFindsGone(alice.pubkey)
+            assertEquals(setOf(hex(3)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(1, graph.writes.size)
+        }
+
+    @Test
+    fun aMarkedAuthorsListIsRecordedAndMakesNoEdge() =
+        runTest {
+            marked += alice.pubkey
+            val list = alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0)
+            arrive(list)
+            assertEquals(emptySet(), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(list.id, graph.authors.getValue(alice.pubkey).heads.getValue(ListKind.FOLLOWS).id)
+
+            arrive(alice.event(1984, listOf(listOf("p", hex(2))), createdAt = t0 + 1))
+            auditFindsGone(alice.pubkey)
+            assertEquals(emptyMap(), graph.authors.getValue(alice.pubkey).edges.filterValues { it.isNotEmpty() })
+        }
+
+    @Test
+    fun markingCutsTheEdgesAndUnmarkingBringsTheListsBackFromTheRelay() =
+        runTest {
+            val p = projector()
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            assertEquals(0, p.followMarks()) // nothing marked at start
+
+            marked += alice.pubkey
+            assertEquals(1, p.followMarks())
+            assertEquals(emptySet(), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(0, p.followMarks()) // no change since
+
+            marked -= alice.pubkey
+            assertEquals(1, p.followMarks())
+            assertEquals(setOf(hex(1)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+        }
+
+    @Test
+    fun theFirstFollowCutsEveryMarkedAuthor() =
+        runTest {
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            marked += alice.pubkey
+            assertEquals(1, projector().followMarks())
+            assertEquals(emptySet(), graph.edges(alice.pubkey, Edge.FOLLOWS))
+        }
+
+    @Test
+    fun aKeyUnmarkedWhileDownGetsItsEdgesBackOnStart() =
+        runTest {
+            arrive(alice.event(3, listOf(listOf("p", hex(1))), createdAt = t0))
+            marked += alice.pubkey
+            assertEquals(1, projector().followMarks())
+            assertEquals(setOf(alice.pubkey), state.marked)
+
+            marked -= alice.pubkey // while down: a new process starts
+            assertEquals(1, projector().followMarks())
+            assertEquals(setOf(hex(1)), graph.edges(alice.pubkey, Edge.FOLLOWS))
+            assertEquals(emptySet(), state.marked)
+        }
+
+    @Test
+    fun aDryRunSavesNoMarks() =
+        runTest {
+            marked += alice.pubkey
+            projector(dryRun = true).followMarks()
+            assertEquals(null, state.marked)
         }
 
     @Test

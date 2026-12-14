@@ -44,6 +44,10 @@ the Scorecard database (the server owns that table). Ids for everyone a batch na
 committed there before the Neo4j transaction, which sets `user_id` only where a
 node has none. An id is never overwritten: a node holding a different one is left and logged.
 
+**Compromised keys** (`compromised_pubkey` in the server's domain database, read every `MARKS_EVERY_SECONDS`):
+such a key's events are recorded in the bookkeeping and make no outgoing edge. A key marked or
+unmarked is recomputed at the next read; unmarked, its lists come back from the relay.
+
 **Neo4j bookkeeping**, on the author's node, in the same transaction as the edges:
 `follows_event`/`follows_at`, `mutes_event`/`mutes_at`, `designations_event`/`designations_at`
 (id and `created_at` of the list the edges came from), and `report_events`
@@ -73,6 +77,8 @@ report). See [DESIGN.md](DESIGN.md#state-node).
 | `SEARCH_RELAY_URL` | `wss://search.brainstorm.world` | |
 | `DRY_RUN` | `true` | `false` writes the graph; any other value stops the boot |
 | `SCORECARD_DB_HOST`, `SCORECARD_DB_PORT`, `SCORECARD_DB_NAME`, `SCORECARD_DB_USER`, `SCORECARD_DB_PASSWORD` | — | the Scorecard database (`nostr_user`); required with `DRY_RUN=false`, never read in a dry run |
+| `DOMAIN_DB_HOST`, `DOMAIN_DB_PORT`, `DOMAIN_DB_NAME`, `DOMAIN_DB_USER`, `DOMAIN_DB_PASSWORD` | — | the server's domain database (`compromised_pubkey`, read only); required with `DRY_RUN=false`, optional in a dry run |
+| `MARKS_EVERY_SECONDS` | `60` | how often compromised keys marked or unmarked are followed |
 | `AUDIT_EVERY_HOURS` | `24` | `0` turns the audit off |
 | `AUDIT_RETRY_MINUTES` | `30` | retry delay for an incomplete audit |
 | `AUDIT_SINCE` | unset | epoch seconds: audit only events from then on (rehearsal, partial rebuild) |
@@ -89,8 +95,8 @@ and the server's `nostr_user` table. CI publishes
 ## Cutover
 
 1. Deploy with `DRY_RUN=true` beside the server's consumer and read the first audit's counts.
-2. In one deploy, stop the server's consumer for kinds 3, 5, 1984, 10000, 10040 and set
-   `DRY_RUN=false`. Check with `tools/verify`.
+2. Set `DRY_RUN=false`; the server's consumer stays on, both writing lists by the newer rule.
+   Check with `tools/verify`.
 3. Retire neofry's router, the transferer and the backfill jobs.
 
 Kind 39999 (Trusted Lists) is not handled yet and blocks retiring neofry. Step-by-step notes:
