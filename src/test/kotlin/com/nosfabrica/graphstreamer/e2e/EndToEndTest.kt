@@ -557,7 +557,7 @@ class EndToEndTest {
         val corpus = Corpus()
         // The server's consumer got to this author first and numbered the node.
         val author = corpus.signers[10].pubkey
-        val theirs = com.nosfabrica.graphstreamer.store.PostgresUserIds(E2E.pgUrl, E2E.pgUser, E2E.pgPassword).idsFor(listOf(author)).getValue(author)
+        val theirs = com.nosfabrica.graphstreamer.store.PostgresUserIds(E2E.pgUrl, E2E.pgUser, E2E.pgPassword).use { it.idsFor(listOf(author)).getValue(author) }
         stores.driver.session().use { it.run("CREATE (:NostrUser {pubkey: \$p, user_id: \$i})", mapOf("p" to author, "i" to theirs)).consume() }
         rebuild(corpus.events)
         assertEquals(theirs, stores.nodeIds()[author])
@@ -566,11 +566,12 @@ class EndToEndTest {
 
     @Test
     fun twoIdCallsRacingAgree() {
-        val ids = com.nosfabrica.graphstreamer.store.PostgresUserIds(E2E.pgUrl, E2E.pgUser, E2E.pgPassword)
+        // One each: a shared one has one connection, and would take the calls in turn.
+        fun ids(pubkeys: List<String>) = com.nosfabrica.graphstreamer.store.PostgresUserIds(E2E.pgUrl, E2E.pgUser, E2E.pgPassword).use { it.idsFor(pubkeys) }
         val pubkeys = List(300) { Signer().pubkey }
         val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
         try {
-            val results = pool.invokeAll(List(8) { i -> java.util.concurrent.Callable { ids.idsFor(if (i % 2 == 0) pubkeys else pubkeys.reversed()) } }).map { it.get() }
+            val results = pool.invokeAll(List(8) { i -> java.util.concurrent.Callable { ids(if (i % 2 == 0) pubkeys else pubkeys.reversed()) } }).map { it.get() }
             assertTrue(results.all { it == results.first() })
             assertEquals(300, results.first().values.toSet().size)
             assertEquals(results.first(), stores.tableIds())

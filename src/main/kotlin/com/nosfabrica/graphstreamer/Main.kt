@@ -5,6 +5,7 @@ import com.nosfabrica.graphstreamer.relay.AbsenceGuard
 import com.nosfabrica.graphstreamer.relay.Audit
 import com.nosfabrica.graphstreamer.relay.LiveStream
 import com.nosfabrica.graphstreamer.relay.SearchRelayReader
+import com.nosfabrica.graphstreamer.relay.relayHttpClient
 import com.nosfabrica.graphstreamer.store.CompromisedAuthors
 import com.nosfabrica.graphstreamer.store.Neo4jGraph
 import com.nosfabrica.graphstreamer.store.Neo4jStreamerState
@@ -22,12 +23,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
 import org.neo4j.driver.AuthTokens
 import org.neo4j.driver.GraphDatabase
 import org.slf4j.LoggerFactory
 import redis.clients.jedis.JedisPool
-import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 private val log = LoggerFactory.getLogger("graph-streamer")
@@ -60,13 +59,7 @@ private suspend fun run(config: Config) {
     val redis = JedisPool(config.redisHost, config.redisPort)
     val neo4j = GraphDatabase.driver(config.neo4jUrl, AuthTokens.basic(config.neo4jUsername, config.neo4jPassword))
     val state = Neo4jStreamerState(neo4j)
-    val http =
-        OkHttpClient
-            .Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(0, TimeUnit.SECONDS) // a live REQ can be quiet for minutes
-            .pingInterval(30, TimeUnit.SECONDS)
-            .build()
+    val http = relayHttpClient()
     val client = NostrClient(BasicOkHttpWebSocket.Builder { http })
 
     val userIds = config.scorecardDb?.let { PostgresUserIds(it.jdbcUrl, it.user, it.password) }
@@ -106,6 +99,7 @@ private suspend fun run(config: Config) {
         } finally {
             client.close()
             redis.close()
+            userIds?.close()
         }
     }
 }

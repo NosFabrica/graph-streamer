@@ -1,7 +1,10 @@
 package com.nosfabrica.graphstreamer.store
 
+import com.zaxxer.hikari.HikariConfig
+import com.zaxxer.hikari.HikariDataSource
 import java.sql.Connection
-import java.sql.DriverManager
+import java.sql.SQLException
+import java.sql.SQLTransientConnectionException
 
 /**
  * Pubkey → User id, from `nostr_user` in the Scorecard database. The table is the contract
@@ -12,17 +15,55 @@ fun interface UserIds {
     fun idsFor(pubkeys: Collection<String>): Map<String, Int>
 }
 
+/**
+ * Keeps one connection open between calls: writes are made one at a time. It is opened by the
+ * first call, not here, and replaced when Postgres drops it. Hikari trusts, unchecked, one used in
+ * the last 500 ms, so a call that finds it dropped is made once more, on a new one: asking twice
+ * gives the same ids.
+ */
 class PostgresUserIds(
-    private val url: String,
-    private val user: String,
-    private val password: String,
-) : UserIds {
+    url: String,
+    user: String,
+    password: String,
+) : UserIds,
+    AutoCloseable {
+    private val pool =
+        HikariDataSource(
+            HikariConfig().apply {
+                poolName = "scorecard"
+                jdbcUrl = url
+                username = user
+                this.password = password
+                maximumPoolSize = 1
+                minimumIdle = 0
+                initializationFailTimeout = -1 // a database that is down fails the write, not the start
+                connectionTimeout = 10_000
+                // Never a server-side prepared statement: a reused one could be planned without
+                // looking at the batch's size, and fails behind a transaction-pooling pgbouncer.
+                addDataSourceProperty("prepareThreshold", "0")
+            },
+        )
+
+    override fun close() = pool.close()
+
     override fun idsFor(pubkeys: Collection<String>): Map<String, Int> {
         val wanted = pubkeys.distinct()
         if (wanted.isEmpty()) return emptyMap()
         wanted.firstOrNull { !HEX64.matches(it) }?.let { error("not a 64-char lowercase hex pubkey: ${it.take(80)}") }
+        return try {
+            ask(wanted)
+        } catch (e: SQLException) {
+            if (!dropped(e)) throw e
+            ask(wanted)
+        }
+    }
+
+    /** Postgres closed the connection under us. Not a failure to get one: the pool already retried that. */
+    private fun dropped(e: SQLException): Boolean = e !is SQLTransientConnectionException && e.sqlState.orEmpty().let { it.startsWith("08") || it.startsWith("57P") }
+
+    private fun ask(wanted: List<String>): Map<String, Int> {
         // Autocommit: each statement is its own committed transaction.
-        DriverManager.getConnection(url, user, password).use { connection ->
+        pool.connection.use { connection ->
             val found = HashMap<String, Int>(wanted.size * 2)
             for (chunk in wanted.chunked(CHUNK)) {
                 found += query(connection, CREATE, chunk)

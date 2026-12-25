@@ -39,29 +39,48 @@ UNRANKED = "include:spam"
 
 
 def load_server_parsers(server_dir):
-    """The three parsing functions and the constants they use, from brainstorm_server's source,
-    without importing the app (and its FastAPI, nostr_sdk and settings)."""
-    wanted = {
-        "app/utils/nostr.py": {"p_tag_pubkeys", "_HEX64"},
-        "app/services/report_graph_service.py": {"extract_report_targets"},
-        "app/services/designation_service.py": {"parse_designated_pubkeys", "_DESIGNATION_TAG_NAME", "_HEX_PUBKEY"},
-    }
-    namespace = {"re": re}
-    for path, names in wanted.items():
-        tree = ast.parse(open(f"{server_dir}/{path}").read())
-        found = set()
-        for node in tree.body:
-            if isinstance(node, ast.FunctionDef) and node.name in names:
-                found.add(node.name)
-            elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
-                found.update(t.id for t in node.targets if isinstance(t, ast.Name))
-            else:
-                continue
-            exec(compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), namespace)
-        missing = names - found
-        if missing:
-            sys.exit(f"{path}: {missing} not found; the server's parsers moved")
-    return namespace["p_tag_pubkeys"], namespace["extract_report_targets"], namespace["parse_designated_pubkeys"]
+    """The three parsing functions, from brainstorm_server's source, without importing the app
+    (and its FastAPI, nostr_sdk and settings). Each comes with the constants and helpers of its
+    own file that it uses, found by reading it, so renaming one of those breaks nothing here."""
+    p_tag_pubkeys = load_function(server_dir, "app/utils/nostr.py", "p_tag_pubkeys")
+    # The report parser imports p_tag_pubkeys.
+    targets = load_function(server_dir, "app/services/report_graph_service.py", "extract_report_targets", p_tag_pubkeys=p_tag_pubkeys)
+    designated = load_function(server_dir, "app/services/designation_service.py", "parse_designated_pubkeys")
+    return p_tag_pubkeys, targets, designated
+
+
+def load_function(server_dir, path, name, **given):
+    """[name] from [path]; [given] stands in for what it imports from other files."""
+    with open(f"{server_dir}/{path}") as f:
+        tree = ast.parse(f.read())
+    defined, imported = {}, set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef):
+            defined[node.name] = node
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    defined[target.id] = node
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            imported.update((alias.asname or alias.name).split(".")[0] for alias in node.names)
+    if not isinstance(defined.get(name), ast.FunctionDef):
+        sys.exit(f"{path}: {name} not found; the server's parsers moved")
+
+    namespace = {"re": re, **given}
+    needed, todo = [], [name]
+    while todo:
+        node = defined[todo.pop()]
+        if node in needed:
+            continue
+        needed.append(node)
+        used = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        if missing := (used & imported) - namespace.keys():
+            sys.exit(f"{path}: {name} now uses {sorted(missing)}, imported from elsewhere; load it here too")
+        todo.extend(used & defined.keys())
+    # In the file's order, as a constant may be built from an earlier one.
+    body = [node for node in tree.body if node in needed]
+    exec(compile(ast.Module(body=body, type_ignores=[]), path, "exec"), namespace)
+    return namespace[name]
 
 
 def expiration(event):
