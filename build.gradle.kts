@@ -1,6 +1,6 @@
 plugins {
     // Quartz 2.13.0 is built with Kotlin 2.4.21; an older compiler can't read its metadata.
-    kotlin("jvm") version "2.4.21"
+    kotlin("jvm") version "2.5.0"
     application
 }
 
@@ -27,17 +27,17 @@ dependencies {
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
 
-    implementation("org.neo4j.driver:neo4j-java-driver:5.28.15")
-    implementation("redis.clients:jedis:7.2.0")
+    implementation("org.neo4j.driver:neo4j-java-driver:5.28.16")
+    implementation("redis.clients:jedis:7.5.3")
     // User ids come from the Scorecard database (brainstorm_server's `nostr_user`).
-    implementation("org.postgresql:postgresql:42.7.12")
-    implementation("org.slf4j:slf4j-simple:2.0.13")
+    implementation("org.postgresql:postgresql:42.7.15")
+    implementation("org.slf4j:slf4j-simple:2.0.20")
 
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // The end-to-end suite's relay: Quartz's NostrServer over its SQLite store, served by Ktor.
-    testImplementation("io.ktor:ktor-server-cio:3.6.1")
-    testImplementation("io.ktor:ktor-server-websockets:3.6.1")
+    testImplementation("io.ktor:ktor-server-cio:3.6.3")
+    testImplementation("io.ktor:ktor-server-websockets:3.6.3")
 }
 
 kotlin {
