@@ -86,6 +86,7 @@ Each test's service log is in `build/e2e-logs/<test>.log`.
 | `everyNodeARebuildMakesHasItsId` | After a first audit every node carries the id `nostr_user` gives its pubkey, and no id is on two nodes. |
 | `aNewTargetGetsAnIdAndAReplayChangesNothing` | Targets new to the graph get ids through the live stream; a full audit afterwards moves no id and draws none. |
 | `aNodeAnotherWriterNumberedKeepsItsId` | A node the server numbered first keeps that id. |
+| `UserIdsDbTest` | Id calls share one Postgres connection, and one the server drops is replaced. |
 | `twoIdCallsRacingAgree` | Eight concurrent id calls for the same new pubkeys return the same ids. |
 | `aDryRunNeedsNoScorecardDatabase`, `writingWithoutAScorecardDatabaseRefusesToStart` | A dry run starts without the connection and asks for no ids; write mode without it stops at boot. |
 | `aServerBuiltGraphMigrates` | A graph built by the server's consumer (stale versions applied last, lists and reports the relay never had, a list deletion it never applied) becomes exactly the relay's, every kind adopted. |

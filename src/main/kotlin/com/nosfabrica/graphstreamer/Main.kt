@@ -99,6 +99,7 @@ private suspend fun run(config: Config) {
         } finally {
             client.close()
             redis.close()
+            userIds?.close()
         }
     }
 }
