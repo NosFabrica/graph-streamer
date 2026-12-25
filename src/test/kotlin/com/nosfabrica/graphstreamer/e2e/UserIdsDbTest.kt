@@ -58,4 +58,25 @@ class UserIdsDbTest {
             assertNotEquals(dropped, backends().single())
         }
     }
+
+    /** Within the 500 ms in which Hikari hands the connection out unchecked. */
+    @Test
+    fun aConnectionDroppedJustAfterUseFailsNoCall() {
+        PostgresUserIds(E2E.pgUrl, E2E.pgUser, E2E.pgPassword).use { pooled ->
+            val known = listOf(pubkey())
+            val id = pooled.idsFor(known)
+            repeat(10) {
+                val killed =
+                    sql { s ->
+                        s.executeQuery("SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE '%INSERT INTO nostr_user (pubkey)%' AND pid <> pg_backend_pid()").use { rows ->
+                            rows.next()
+                            rows.getInt(1)
+                        }
+                    }
+                assertEquals(1, killed)
+                Thread.sleep(50) // for the server to act on it
+                assertEquals(id, pooled.idsFor(known))
+            }
+        }
+    }
 }
